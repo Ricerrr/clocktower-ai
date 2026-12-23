@@ -1,0 +1,422 @@
+{
+  "id": "newbie_table",
+  "name": "新手教学局（精简）",
+  "en": "Newbie Table",
+  "difficulty": "入门",
+  "difficultyLevel": 1,
+  "difficultyLabel": "☆ 教学",
+  "minPlayers": 5,
+  "maxPlayers": 8,
+  "recommendedPlayers": "7 人",
+  "source": "官方入门配置 · 教学推荐",
+  "category": "教学推荐",
+  "description": "5–8 人精简教学板：信息位少、抗推位多，恶魔较容易进入赛点；适合第一次接触血染钟楼的朋友熟悉夜晚与白天流程。",
+  "setup": {
+    "5": {
+      "townsfolk": 3,
+      "outsider": 0,
+      "minion": 1,
+      "demon": 1
+    },
+    "6": {
+      "townsfolk": 3,
+      "outsider": 1,
+      "minion": 1,
+      "demon": 1
+    },
+    "7": {
+      "townsfolk": 5,
+      "outsider": 0,
+      "minion": 1,
+      "demon": 1
+    },
+    "8": {
+      "townsfolk": 5,
+      "outsider": 1,
+      "minion": 1,
+      "demon": 1
+    }
+  },
+  "characters": {
+    "virgin": {
+      "id": "virgin",
+      "name": "贞洁者",
+      "en": "Virgin",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "当你第一次被提名时，若提名者是村民，提名者立即被处决，当天白天立刻结束。",
+      "functions": [
+        "公开",
+        "提名触发",
+        "进攻"
+      ],
+      "difficulty": 2,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "注意间谍提名时可能被处决；老手用来验证村民身份与反制虚假提名",
+      "setupModifier": null,
+      "publicAbility": {
+        "trigger": "on_nomination",
+        "action": "virgin"
+      },
+      "script": "newbie_table"
+    },
+    "soldier": {
+      "id": "soldier",
+      "name": "士兵",
+      "en": "Soldier",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "恶魔的能力对你无效。",
+      "functions": [
+        "保护",
+        "抗刀",
+        "被动"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "可伪装引诱恶魔空刀；中毒后失去免疫",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    },
+    "fortune_teller": {
+      "id": "fortune_teller",
+      "name": "占卜师",
+      "en": "Fortune Teller",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你选择两名玩家，得知其中是否有恶魔。会有一名善良玩家始终被你视为恶魔。",
+      "functions": [
+        "信息",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "是/否，与正确结果相反",
+      "notes": "固定一个善良玩家作为干扰项；隐士会被视为恶魔；与共情者同场对邪恶压力过大",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    },
+    "chef": {
+      "id": "chef",
+      "name": "厨师",
+      "en": "Chef",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知有多少对邪恶玩家相邻而坐。",
+      "functions": [
+        "信息",
+        "首夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "0~合理最大相邻邪恶对数中除正确值以外的数字",
+      "notes": "公认暗流涌动最强首夜信息位，能排除大半座位组合；配角时优先保留",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    },
+    "empath": {
+      "id": "empath",
+      "name": "共情者",
+      "en": "Empath",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你会得知与你邻近的两名存活的玩家中邪恶玩家的数量。",
+      "functions": [
+        "信息",
+        "每夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "0~2中除正确值以外的数字",
+      "notes": "座次关键：避免邪恶恰好坐在两侧；中后期收割能力强，恶魔优先刀；隐士可注册为邪恶",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    },
+    "investigator": {
+      "id": "investigator",
+      "name": "调查员",
+      "en": "Investigator",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知两名玩家和一个爪牙角色：这两名玩家之一是该角色（或者你会得知没有爪牙在场）。",
+      "functions": [
+        "信息",
+        "首夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "本局没有爪牙",
+      "notes": "对邪恶阵营威胁极大，通常考虑给假信息或安排隐士干扰；不宜与厨师/共情者堆叠",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    },
+    "mayor": {
+      "id": "mayor",
+      "name": "镇长",
+      "en": "Mayor",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "当只剩三名玩家存活且当天没有处决时，善良阵营获胜。若你在夜晚即将死亡，可能有其他玩家替你死亡。",
+      "functions": [
+        "胜利条件",
+        "保护",
+        "被动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "残局保险；恶魔攻击镇长时说书人可指定替死者",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    },
+    "slayer": {
+      "id": "slayer",
+      "name": "猎手",
+      "en": "Slayer",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每局游戏限一次，你可以在白天公开选择一名玩家：如果他是恶魔，他死亡。",
+      "functions": [
+        "公开",
+        "进攻",
+        "主动"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "公开触发能力，任何人都能伪装使用；选中隐士可能杀死隐士；后期命中率高",
+      "setupModifier": null,
+      "publicAbility": {
+        "trigger": "day",
+        "action": "slayer"
+      },
+      "script": "newbie_table"
+    },
+    "undertaker": {
+      "id": "undertaker",
+      "name": "送葬者",
+      "en": "Undertaker",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你会得知今天白天被处决玩家的角色。",
+      "functions": [
+        "信息",
+        "每夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "除今日处决者真实角色外的任意角色",
+      "notes": "需要活得久；酒鬼被探查时底牌是酒鬼；间谍可注册为镇民",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    },
+    "monk": {
+      "id": "monk",
+      "name": "僧侣",
+      "en": "Monk",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，选择除自己以外的一名玩家，今晚恶魔的能力对他无效。",
+      "functions": [
+        "保护",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "眠",
+      "notes": "高威胁关键角色，恶魔常优先击杀；只挡恶魔，不挡爪牙额外死亡",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    },
+    "drunk": {
+      "id": "drunk",
+      "name": "酒鬼",
+      "en": "Drunk",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "你不知道你是酒鬼。你以为你是一个镇民角色，但其实你不是。",
+      "functions": [
+        "认知覆盖",
+        "醉酒",
+        "信息误导"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "不适用",
+      "notes": "认知覆盖：配一个不在场的村民身份；其所有信息都应为假，但格式必须合规；给新人体验极差",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    },
+    "butler": {
+      "id": "butler",
+      "name": "管家",
+      "en": "Butler",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "每个夜晚，选择除自己以外的一名玩家作为主人。白天当主人投票时，你才能投票。",
+      "functions": [
+        "限制",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "投票受限，不适合新人；与主人形成绑定",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    },
+    "poisoner": {
+      "id": "poisoner",
+      "name": "投毒者",
+      "en": "Poisoner",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "每个夜晚，选择一名玩家，他中毒直到下次入夜，能力失效且可能收到错误信息。",
+      "functions": [
+        "中毒",
+        "扰乱",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "核心扰乱位；首夜毒信息位效果最强；错误信息格式必须合理且整局一致",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    },
+    "imp": {
+      "id": "imp",
+      "name": "小恶魔",
+      "en": "Imp",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择一名玩家：他死亡。如果你以这种方式自杀，一名爪牙会变成小恶魔。",
+      "functions": [
+        "击杀",
+        "进攻",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "自杀传位给爪牙；7人及以上首夜互认，5-6人不互认",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "newbie_table"
+    }
+  },
+  "nightOrder": {
+    "first": [
+      {
+        "step": "minion_group",
+        "label": "5-6人局：邪恶阵营不互认",
+        "guide": true
+      },
+      {
+        "step": "poison",
+        "label": "投毒者下毒",
+        "guide": true
+      },
+      {
+        "step": "investigator",
+        "label": "调查员获取信息",
+        "guide": true
+      },
+      {
+        "step": "chef",
+        "label": "厨师获取信息",
+        "guide": true
+      },
+      {
+        "step": "empath",
+        "label": "共情者获取信息",
+        "guide": true
+      },
+      {
+        "step": "fortune_teller",
+        "label": "占卜师选择两人",
+        "guide": true
+      },
+      {
+        "step": "butler",
+        "label": "管家选择主人",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：首夜无死亡",
+        "guide": true
+      }
+    ],
+    "other": [
+      {
+        "step": "poison",
+        "label": "投毒者下毒",
+        "guide": true
+      },
+      {
+        "step": "monk",
+        "label": "僧侣守护",
+        "guide": true
+      },
+      {
+        "step": "imp_kill",
+        "label": "小恶魔选择击杀",
+        "guide": true
+      },
+      {
+        "step": "undertaker",
+        "label": "送葬者得知处决者身份",
+        "guide": true
+      },
+      {
+        "step": "empath",
+        "label": "共情者获取信息",
+        "guide": true
+      },
+      {
+        "step": "fortune_teller",
+        "label": "占卜师选择两人",
+        "guide": true
+      },
+      {
+        "step": "butler",
+        "label": "管家选择主人",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：宣告死亡",
+        "guide": true
+      }
+    ]
+  },
+  "suggestedSetups": [
+    "7人：贞洁者＋士兵＋占卜师＋小恶魔＋厨师＋市长＋投毒者"
+  ],
+  "rules": {
+    "goodWin": "场上没有存活的恶魔（特殊角色可能改变胜负条件）",
+    "evilWin": "场上仅剩两名存活玩家（特殊角色可能改变胜负条件）",
+    "voteThreshold": "得票达到存活人数一半（向上取整）且唯一最高才会被处决，平票不处决",
+    "deadPlayers": "死亡玩家仍可发言、私聊与投票，但只剩一次幽灵票；死亡玩家角色不公开",
+    "storytellerNeutrality": "说书人不参与玩家私聊，不透露任何玩家身份，仅对新人提供基础策略建议"
+  }
+}

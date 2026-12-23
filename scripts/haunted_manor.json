@@ -1,0 +1,604 @@
+{
+  "id": "haunted_manor",
+  "name": "凶宅魅影",
+  "en": "Haunted Manor (Test)",
+  "difficulty": "专家",
+  "difficultyLevel": 5,
+  "difficultyLabel": "★★★★★ 专家",
+  "minPlayers": 7,
+  "maxPlayers": 15,
+  "recommendedPlayers": "10–12 人",
+  "source": "官方测试中 · 社区整理",
+  "category": "官方大型（测试）",
+  "description": "官方已知最高难度：打破规则、私下的联盟与极端虚张声势，连邪恶队友都未必可信。适合全老手与高经验说书人，依赖裁定卡与大量裁定。",
+  "setup": {
+    "7": {
+      "townsfolk": 5,
+      "outsider": 0,
+      "minion": 1,
+      "demon": 1
+    },
+    "8": {
+      "townsfolk": 5,
+      "outsider": 1,
+      "minion": 1,
+      "demon": 1
+    },
+    "9": {
+      "townsfolk": 5,
+      "outsider": 2,
+      "minion": 1,
+      "demon": 1
+    },
+    "10": {
+      "townsfolk": 7,
+      "outsider": 0,
+      "minion": 2,
+      "demon": 1
+    },
+    "11": {
+      "townsfolk": 7,
+      "outsider": 1,
+      "minion": 2,
+      "demon": 1
+    },
+    "12": {
+      "townsfolk": 7,
+      "outsider": 2,
+      "minion": 2,
+      "demon": 1
+    },
+    "13": {
+      "townsfolk": 9,
+      "outsider": 0,
+      "minion": 3,
+      "demon": 1
+    },
+    "14": {
+      "townsfolk": 9,
+      "outsider": 1,
+      "minion": 3,
+      "demon": 1
+    },
+    "15": {
+      "townsfolk": 9,
+      "outsider": 2,
+      "minion": 3,
+      "demon": 1
+    }
+  },
+  "characters": {
+    "king": {
+      "id": "king",
+      "name": "国王",
+      "en": "King",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，如果死亡的玩家数量大于或等于存活的玩家数量，你会得知一个存活的角色。恶魔知道你是国王。",
+      "functions": [
+        "信息",
+        "每夜",
+        "暴露"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "一个存活的角色",
+      "notes": "恶魔知国王身份，伪装与保护博弈激烈",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "choirboy": {
+      "id": "choirboy",
+      "name": "唱诗男孩",
+      "en": "Choirboy",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "如果恶魔杀死了国王，你会得知哪名玩家是恶魔。",
+      "functions": [
+        "死亡触发",
+        "信息"
+      ],
+      "difficulty": 3,
+      "newbieSafe": true,
+      "misinfoFormat": "哪名玩家是恶魔",
+      "notes": "须与国王同时在场",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "magician": {
+      "id": "magician",
+      "name": "魔术师",
+      "en": "Magician",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "恶魔认为你是爪牙，爪牙认为你是恶魔。",
+      "functions": [
+        "认知覆盖",
+        "信息误导"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "首夜邪恶互认时须做认知覆盖",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "poppy_grower": {
+      "id": "poppy_grower",
+      "name": "罂粟种植者",
+      "en": "Poppy Grower",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "爪牙和恶魔互相不认识。如果你死亡，当晚他们会互相认识。",
+      "functions": [
+        "设置调整",
+        "信息误导"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "改变邪恶阵营互认时机",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "ranger": {
+      "id": "ranger",
+      "name": "巡山人",
+      "en": "Ranger",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每局游戏限一次，在夜晚时，你可以选择一名存活的玩家：如果你选中了落难少女，她会变成一个不在场的镇民角色。[+落难少女]",
+      "functions": [
+        "设置调整",
+        "阵营增益"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "与落难少女强绑定",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "beekeeper": {
+      "id": "beekeeper",
+      "name": "养蜂人",
+      "en": "Beekeeper",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "如果恶魔杀死了你，当晚你会被唤醒并选择一名玩家：该玩家中毒。",
+      "functions": [
+        "死亡触发",
+        "中毒"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "死后仍可施加中毒",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "scholar": {
+      "id": "scholar",
+      "name": "学者",
+      "en": "Scholar",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你会得知一名说书人认为你最应该与其交流的玩家。",
+      "functions": [
+        "信息",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "一名说书人选择的玩家",
+      "notes": "不等于善良或邪恶，只是值得交流",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "atheist": {
+      "id": "atheist",
+      "name": "无神论者",
+      "en": "Atheist",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "说书人可以打破游戏规则。如果说书人被处决，善良阵营获胜，即使你已死亡。[无邪恶角色在场]",
+      "functions": [
+        "设置调整",
+        "胜利条件"
+      ],
+      "difficulty": 5,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "极少使用，需全体玩家同意",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "cult_leader": {
+      "id": "cult_leader",
+      "name": "异教领袖",
+      "en": "Cult Leader",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你会转变为与你邻近的一名存活的玩家的阵营。每个白天，你可以提议所有玩家加入你的教派，如果所有善良玩家同意加入，你的阵营获胜。",
+      "functions": [
+        "阵营转变",
+        "胜利条件"
+      ],
+      "difficulty": 5,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "阵营随座次变化动态结算",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "pixie": {
+      "id": "pixie",
+      "name": "小精灵",
+      "en": "Pixie",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知一个在场的镇民角色。如果你\"疯狂\"地证明你是该角色，当他死亡时你获得该角色的能力。",
+      "functions": [
+        "疯狂",
+        "获得能力",
+        "首夜"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "一个在场的镇民角色",
+      "notes": "疯狂判定由说书人把控，获得能力后按该角色规则结算",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "alchemist": {
+      "id": "alchemist",
+      "name": "炼金术士",
+      "en": "Alchemist",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "你拥有一个不在场的爪牙角色的能力。",
+      "functions": [
+        "获得能力",
+        "信息"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "需为其指定一个不在场爪牙并監督其能力，注意中毒影响",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "bountyhunter": {
+      "id": "bountyhunter",
+      "name": "赏金猎人",
+      "en": "Bounty Hunter",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知一名邪恶玩家。每当你得知的玩家死亡，你会在当晚得知另一名邪恶玩家。[会有一名镇民转变为邪恶阵营]",
+      "functions": [
+        "信息",
+        "首夜",
+        "设置调整"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "一名邪恶玩家与一名被转变的善良玩家",
+      "notes": "须在设置时选定一名镇民转变为邪恶阵营",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "fisherman": {
+      "id": "fisherman",
+      "name": "渔夫",
+      "en": "fisherman",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每局游戏限一次，在白天时，你可以让说书人给你一些能帮助你的阵营获胜的建议。",
+      "functions": [
+        "进攻"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "首夜序号 0 / 其他夜序号 0；依能力裁定",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "heretic": {
+      "id": "heretic",
+      "name": "异端分子",
+      "en": "Heretic",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "无论哪一方获胜，只要你存活，另一方获胜。",
+      "functions": [
+        "胜利条件"
+      ],
+      "difficulty": 5,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "官方测试角色，能力以实体卡为准",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "politician": {
+      "id": "politician",
+      "name": "政客",
+      "en": "Politician",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "如果你在投票时被处决，邪恶阵营获胜。",
+      "functions": [
+        "胜利条件"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "被提名时须谨慎提示",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "damsel": {
+      "id": "damsel",
+      "name": "落难少女",
+      "en": "Damsel",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "所有玩家都知道你在场。每局游戏限一次，在白天时，你可以私下告知说书人一名玩家：如果他是恶魔，你与善良阵营获胜。",
+      "functions": [
+        "胜利条件",
+        "公开"
+      ],
+      "difficulty": 5,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "与巡山人、间諜/寡妇等有相克规则",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "mutant": {
+      "id": "mutant",
+      "name": "畸形秀演员",
+      "en": "Mutant",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "如果你“疯狂”地证明自己是外来者，你可能被处决。",
+      "functions": [
+        "疯狂",
+        "风险",
+        "被动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "疯狂规则：须努力说服他人自己是外来者，否则可能被处决",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "goblin": {
+      "id": "goblin",
+      "name": "哥布林",
+      "en": "goblin",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "如果你在被提名后公开声明自己是哥布林且在那个白天被处决，你的阵营获胜。",
+      "functions": [
+        "进攻",
+        "公开"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "首夜序号 0 / 其他夜序号 0；依能力裁定",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "psychopath": {
+      "id": "psychopath",
+      "name": "精神病患者",
+      "en": "Psychopath",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "每个白天，你可以公开选择一名玩家：如果他不是恶魔，他死亡。",
+      "functions": [
+        "进攻",
+        "公开"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "公开选择机制，任何玩家都可伪装其发言",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "vizier": {
+      "id": "vizier",
+      "name": "维齐尔",
+      "en": "Vizier",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "所有玩家都知道你在场。当三名或更多玩家投票时，你可以选择立即处决该提名，无视票数。",
+      "functions": [
+        "进攻",
+        "公开"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "与恐惧之灵、麻脸巫婆等有相克规则",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "fearmonger": {
+      "id": "fearmonger",
+      "name": "恐惧之灵",
+      "en": "Fearmonger",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择一名玩家：如果明天白天该玩家被处决，邪恶阵营获胜。",
+      "functions": [
+        "胜利条件",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "公开威胁型爪牙，会极大改变白天处决博弈",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "legion": {
+      "id": "legion",
+      "name": "军团",
+      "en": "Legion",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择一名玩家：他死亡。所有玩家都是爪牙，但你互不相识。只有你死亡时邪恶阵营才会落败。",
+      "functions": [
+        "击杀",
+        "认知覆盖",
+        "胜利条件"
+      ],
+      "difficulty": 5,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "极端认知覆盖，几乎所有玩家都自称邪恶",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "hwisp": {
+      "id": "hwisp",
+      "name": "低语者",
+      "en": "Hwisp",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择一名玩家：若他是善良玩家，他中毒直到你死亡。",
+      "functions": [
+        "中毒",
+        "每夜"
+      ],
+      "difficulty": 5,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "官方测试角色，能力以实体卡为准",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "alhadikhia": {
+      "id": "alhadikhia",
+      "name": "哈迪寂亚",
+      "en": "Al-Hadikhia",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你可以选择三名玩家（所有玩家都会得知你选了谁）：他们分别秘密决定自己的生死，然后如果他们都存活则都死亡。",
+      "functions": [
+        "击杀",
+        "每夜",
+        "公开"
+      ],
+      "difficulty": 5,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "高风险高博弈恶魔，需说书人逐人私下确认",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    },
+    "vortox": {
+      "id": "vortox",
+      "name": "涡流",
+      "en": "Vortox",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择一名玩家：他死亡。镇民玩家的能力都会产生错误信息。如果白天没人被处决，邪恶阵营获胜。",
+      "functions": [
+        "击杀",
+        "信息误导",
+        "胜利条件",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "所有镇民信息全假，玩家需反向推理；白天必须处决",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "haunted_manor"
+    }
+  },
+  "nightOrder": {
+    "first": [
+      {
+        "step": "minion_group",
+        "label": "邪恶阵营互认（依角色规则可能失效）",
+        "guide": true
+      },
+      {
+        "step": "demon_info",
+        "label": "恶魔得知爪牙与不在场善良角色",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：宣告死亡与特殊胜利",
+        "guide": true
+      }
+    ],
+    "other": [
+      {
+        "step": "guide",
+        "label": "按夜序唤醒：恶魔/爪牙/国王/小精灵/赏金猎人等",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "处理认知覆盖、疯狂、中毒与打破规则",
+        "guide": true
+      },
+      {
+        "step": "imp_kill",
+        "label": "恶魔执行夜间击杀",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：宣告死亡与特殊胜负",
+        "guide": true
+      }
+    ]
+  },
+  "suggestedSetups": [
+    "国王＋唱诗男孩＋魔术师＋罂粟种植者＋异端分子＋哥布林＋军团",
+    "全老手局：允许传奇角色与旅行者，说书人依裁定卡处理"
+  ],
+  "rules": {
+    "goodWin": "场上没有存活的恶魔（特殊角色可能改变胜负条件）",
+    "evilWin": "场上仅剩两名存活玩家（特殊角色可能改变胜负条件）",
+    "voteThreshold": "得票达到存活人数一半（向上取整）且唯一最高才会被处决，平票不处决",
+    "deadPlayers": "死亡玩家仍可发言、私聊与投票，但只剩一次幽灵票；死亡玩家角色不公开",
+    "storytellerNeutrality": "说书人不参与玩家私聊，不透露任何玩家身份，仅对新人提供基础策略建议"
+  }
+}

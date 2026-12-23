@@ -1,0 +1,717 @@
+{
+  "id": "bad_moon_rising",
+  "name": "黯月初升",
+  "en": "Bad Moon Rising",
+  "difficulty": "中等",
+  "description": "高死亡数剧本。恶魔与爪牙能造成额外死亡，善良方需要主动行动获取信息，需辨明「谁是怎么死的」。支持说书人裁定卡辅助带局。",
+  "minPlayers": 7,
+  "maxPlayers": 15,
+  "setup": {
+    "7": {
+      "townsfolk": 5,
+      "outsider": 0,
+      "minion": 1,
+      "demon": 1
+    },
+    "8": {
+      "townsfolk": 5,
+      "outsider": 1,
+      "minion": 1,
+      "demon": 1
+    },
+    "9": {
+      "townsfolk": 5,
+      "outsider": 2,
+      "minion": 1,
+      "demon": 1
+    },
+    "10": {
+      "townsfolk": 7,
+      "outsider": 0,
+      "minion": 2,
+      "demon": 1
+    },
+    "11": {
+      "townsfolk": 7,
+      "outsider": 1,
+      "minion": 2,
+      "demon": 1
+    },
+    "12": {
+      "townsfolk": 7,
+      "outsider": 2,
+      "minion": 2,
+      "demon": 1
+    },
+    "13": {
+      "townsfolk": 9,
+      "outsider": 0,
+      "minion": 3,
+      "demon": 1
+    },
+    "14": {
+      "townsfolk": 9,
+      "outsider": 1,
+      "minion": 3,
+      "demon": 1
+    },
+    "15": {
+      "townsfolk": 9,
+      "outsider": 2,
+      "minion": 3,
+      "demon": 1
+    }
+  },
+  "characters": {
+    "grandmother": {
+      "id": "grandmother",
+      "name": "祖母",
+      "en": "Grandmother",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知一名善良玩家和他的角色。如果恶魔杀死了他，你也会死亡。",
+      "functions": [
+        "信息",
+        "首夜",
+        "死亡触发"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "任意善良玩家+错误角色，或邪恶玩家+任意角色",
+      "notes": "不要让祖母得知自己；孙子被恶魔杀死则祖母同死",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "sailor": {
+      "id": "sailor",
+      "name": "水手",
+      "en": "Sailor",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你要选择一名存活的玩家：你或他之一会醉酒直到下个黄昏。你不会死亡。",
+      "functions": [
+        "保护",
+        "醉酒",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "自己醉酒后失去免死；可用来让他人醉酒，也是 night 行动干扰源",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "chambermaid": {
+      "id": "chambermaid",
+      "name": "侍女",
+      "en": "Chambermaid",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你要选择除你以外的两名存活的玩家：你会得知他们中有几人在当晚因其自身能力而被唤醒。",
+      "functions": [
+        "信息",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "0~2中除正确值以外的数字",
+      "notes": "能抓出夜间行动者，是识破伪装的关键；中毒时给错误数字",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "exorcist": {
+      "id": "exorcist",
+      "name": "驱魔人",
+      "en": "Exorcist",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚*，你要选择一名玩家（与上个夜晚不同）：如果你选中了恶魔，他会得知你是驱魔人，但他当晚不会因其自身能力而被唤醒。",
+      "functions": [
+        "保护",
+        "干扰",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "恶魔得知除驱魔人外的一名玩家是驱魔人",
+      "notes": "可封住恶魔一刀；连续两晚不能选同一人",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "innkeeper": {
+      "id": "innkeeper",
+      "name": "旅店老板",
+      "en": "Innkeeper",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚*，你要选择两名玩家：他们当晚不会死亡，但其中一人会醉酒到下个黄昏。",
+      "functions": [
+        "保护",
+        "醉酒",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "强保护但附带醉酒副作用；可保护自己",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "gambler": {
+      "id": "gambler",
+      "name": "赌徒",
+      "en": "Gambler",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚*，你要选择一名玩家并猜测该玩家的角色：如果你猜错了，你会死亡。",
+      "functions": [
+        "信息",
+        "主动",
+        "风险"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "高风险高回报；醉/毒时猜错不触发死亡",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "gossip": {
+      "id": "gossip",
+      "name": "造谣者",
+      "en": "Gossip",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个白天，你可以公开发表一个声明。如果该声明正确，在当晚会有一名玩家死亡。",
+      "functions": [
+        "公开",
+        "进攻",
+        "信息"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "公开触发能力；声明正确则说书人选择一名玩家死亡；伪造造谣者时同样配合表演",
+      "setupModifier": null,
+      "publicAbility": {
+        "trigger": "day",
+        "action": "gossip"
+      }
+    },
+    "courtier": {
+      "id": "courtier",
+      "name": "侍臣",
+      "en": "Courtier",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每局游戏限一次，在夜晚时，你可以选择一个角色：如果该角色在场，该角色之一会从当晚开始醉酒三天三夜。",
+      "functions": [
+        "扰乱",
+        "醉酒",
+        "限次",
+        "主动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "按角色而非玩家选择；能精准废掉恶魔三晚",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "professor": {
+      "id": "professor",
+      "name": "教授",
+      "en": "Professor",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每局游戏限一次，在夜晚时*，你可以选择一名死亡的玩家：如果他是镇民，你会将他起死回生。",
+      "functions": [
+        "复活",
+        "限次",
+        "主动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "复活后重新进场；是本二对抗高死亡数的关键",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "minstrel": {
+      "id": "minstrel",
+      "name": "吟游诗人",
+      "en": "Minstrel",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "当一名爪牙死于处决时，除了你和旅行者以外的所有其他玩家醉酒直到明天黄昏。",
+      "functions": [
+        "醉酒",
+        "保护",
+        "被动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "白天处决爪牙→全员醉酒→当夜恶魔无法行动；恶魔可空刀伪装",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "tea_lady": {
+      "id": "tea_lady",
+      "name": "茶艺师",
+      "en": "Tea Lady",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "如果与你邻近的两名存活的玩家是善良的，他们不会死亡。",
+      "functions": [
+        "保护",
+        "邻近",
+        "被动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "座次关键；守护两侧存活善良玩家",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "pacifist": {
+      "id": "pacifist",
+      "name": "和平主义者",
+      "en": "Pacifist",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "被处决的善良玩家可能不会死亡。",
+      "functions": [
+        "保护",
+        "处决",
+        "被动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "让处决结果不确定，需与魔鬼代言人区分",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "fool": {
+      "id": "fool",
+      "name": "弄臣",
+      "en": "Fool",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "当你首次将要死亡时，你不会死亡。",
+      "functions": [
+        "免死",
+        "保护",
+        "被动"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "首次免死且保留能力；弄臣死亡可帮助推断普卡",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "tinker": {
+      "id": "tinker",
+      "name": "修补匠",
+      "en": "Tinker",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "你随时可能死亡。",
+      "functions": [
+        "风险",
+        "额外死亡",
+        "被动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "说书人可在任意时刻杀死，用于制造死因谜团；不应在最后一刀用来帮邪恶直接取胜",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "moonchild": {
+      "id": "moonchild",
+      "name": "月之子",
+      "en": "Moonchild",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "当你得知你死亡时，你要公开选择一名存活的玩家。如果他是善良的，在当晚他会死亡。",
+      "functions": [
+        "公开",
+        "进攻",
+        "死亡触发"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "公开触发能力；被迫误杀善良，恶魔可诱导",
+      "setupModifier": null,
+      "publicAbility": {
+        "trigger": "on_death",
+        "action": "moonchild"
+      }
+    },
+    "goon": {
+      "id": "goon",
+      "name": "莽夫",
+      "en": "Goon",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "每个夜晚，首个使用其自身能力选择了你的玩家会醉酒直到下个黄昏。你会转变为他的阵营。",
+      "functions": [
+        "阵营转变",
+        "醉酒",
+        "干扰"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "阵营会变动；中毒醉酒时不可欺骗其阵营变化",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "lunatic": {
+      "id": "lunatic",
+      "name": "疯子",
+      "en": "Lunatic",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "你以为你是一个恶魔，但其实你不是。恶魔知道你是疯子以及你在每个夜晚选择了哪些玩家。",
+      "functions": [
+        "认知覆盖",
+        "干扰"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "认知覆盖：当作恶魔唤醒并给假队友/假不在场角色；恶魔获知疯子的假行动",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "godfather": {
+      "id": "godfather",
+      "name": "教父",
+      "en": "Godfather",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "在你的首个夜晚，你会得知有哪些外来者角色在场。如果有外来者在白天死亡，你会在当晚被唤醒并且你要选择一名玩家：他死亡。[-1或+1外来者]",
+      "functions": [
+        "设置调整",
+        "进攻",
+        "首夜",
+        "死亡触发"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "所有不在场外来者",
+      "notes": "外来者白天死亡→当晚额外一刀；设置调整影响外来者数",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "devils_advocate": {
+      "id": "devils_advocate",
+      "name": "魔鬼代言人",
+      "en": "Devils Advocate",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "每个夜晚，你要选择一名存活的玩家（与上个夜晚不同）：如果明天白天他被处决，他不会死亡。",
+      "functions": [
+        "保护",
+        "每夜",
+        "扰乱"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "保护可以是邪恶玩家；与和平主义者混淆",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "assassin": {
+      "id": "assassin",
+      "name": "刺客",
+      "en": "Assassin",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "每局游戏限一次，在夜晚时*，你可以选择一名玩家：他死亡，即使因为任何原因让他不会死亡。",
+      "functions": [
+        "进攻",
+        "限次",
+        "额外死亡"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "无视免死与保护，时机是关键",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "mastermind": {
+      "id": "mastermind",
+      "name": "主谋",
+      "en": "Mastermind",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "如果恶魔因为死于处决而因此导致游戏结束时，再额外进行一个夜晚和一个白天。在那个白天如果有玩家被处决，他的阵营落败。",
+      "functions": [
+        "胜利条件",
+        "处决",
+        "被动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "恶魔被处决后延续一局；需确保主谋存活且未被处决",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "zombuul": {
+      "id": "zombuul",
+      "name": "僵怖",
+      "en": "Zombuul",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，如果今天白天没有人死亡，你会被唤醒并要选择一名玩家：他死亡。当你首次死亡后，你仍存活，但会被当作死亡。",
+      "functions": [
+        "免死",
+        "击杀",
+        "每夜",
+        "隐藏"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "首次死亡后假装死亡继续行动；白天无人死才刀；极难识破",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "pukka": {
+      "id": "pukka",
+      "name": "普卡",
+      "en": "Pukka",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚，你要选择一名玩家：他中毒。上个因你的能力中毒的玩家会死亡并恢复健康。",
+      "functions": [
+        "中毒",
+        "击杀",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "中毒与延迟死亡一体；弄臣中毒死亡可暴露普卡",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "shabaloth": {
+      "id": "shabaloth",
+      "name": "沙巴洛斯",
+      "en": "Shabaloth",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择两名玩家：他们死亡。你上个夜晚选择过且当前死亡的玩家之一可能会被你反刍。",
+      "functions": [
+        "击杀",
+        "复活",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "双刀+可能复活昨夜目标，死因与人数是重要线索",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    },
+    "po": {
+      "id": "po",
+      "name": "珀",
+      "en": "Po",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你可以选择一名玩家：他死亡。如果你上次选择时没有选择任何玩家，当晚你要选择三名玩家：他们死亡。",
+      "functions": [
+        "击杀",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "蓄力一晚后三刀；死亡数量的波动是识别珀的关键",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "bad_moon_rising"
+    }
+  },
+  "nightOrder": {
+    "first": [
+      {
+        "step": "minion_group",
+        "label": "所有爪牙互认并得知恶魔",
+        "guide": true
+      },
+      {
+        "step": "lunatic_info",
+        "label": "疯子认知覆盖（以为自己是恶魔）",
+        "guide": true
+      },
+      {
+        "step": "demon_info",
+        "label": "恶魔得知爪牙与不在场善良角色",
+        "guide": true
+      },
+      {
+        "step": "sailor",
+        "label": "水手选择一人醉酒",
+        "guide": true
+      },
+      {
+        "step": "courtier",
+        "label": "侍臣选择一个角色使其醉酒三昼夜",
+        "guide": true
+      },
+      {
+        "step": "godfather",
+        "label": "教父得知在场外来者",
+        "guide": true
+      },
+      {
+        "step": "grandmother",
+        "label": "祖母得知一名善良玩家及其角色",
+        "guide": true
+      },
+      {
+        "step": "poison",
+        "label": "普卡使一名玩家中毒",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：宣告死亡与复活",
+        "guide": true
+      }
+    ],
+    "other": [
+      {
+        "step": "sailor",
+        "label": "水手选择一人醉酒",
+        "guide": true
+      },
+      {
+        "step": "innkeeper",
+        "label": "旅店老板保护两人并使其一人醉酒",
+        "guide": true
+      },
+      {
+        "step": "courtier",
+        "label": "侍臣（限一次）选择一个角色使其醉酒",
+        "guide": true
+      },
+      {
+        "step": "gambler",
+        "label": "赌徒猜测一名玩家的角色",
+        "guide": true
+      },
+      {
+        "step": "devils_advocate",
+        "label": "魔鬼代言人选择处决免死者",
+        "guide": true
+      },
+      {
+        "step": "lunatic_info",
+        "label": "疯子模拟恶魔行动，恶魔获知",
+        "guide": true
+      },
+      {
+        "step": "exorcist",
+        "label": "驱魔人选择目标（与昨夜不同）",
+        "guide": true
+      },
+      {
+        "step": "poison",
+        "label": "普卡下毒并结算上一名中毒者死亡",
+        "guide": true
+      },
+      {
+        "step": "imp_kill",
+        "label": "僵怖/沙巴洛斯/珀执行夜间击杀",
+        "guide": true
+      },
+      {
+        "step": "tinker",
+        "label": "修补匠可能随机死亡",
+        "guide": true
+      },
+      {
+        "step": "grandmother",
+        "label": "若祖母的孙子被恶魔杀死，祖母同死",
+        "guide": true
+      },
+      {
+        "step": "chambermaid",
+        "label": "侍女查验两人被唤醒数",
+        "guide": true
+      },
+      {
+        "step": "professor",
+        "label": "教授（限一次）复活一名镇民",
+        "guide": true
+      },
+      {
+        "step": "minstrel",
+        "label": "若爪牙死于处决，除吟游诗人外全员醉酒",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：宣告死亡与复活",
+        "guide": true
+      }
+    ]
+  },
+  "suggestedSetups": [
+    "赌徒＋教授＋吟游诗人＋和平主义者＋弄臣＋修补匠＋刺客＋沙巴洛斯",
+    "侍女＋旅店老板＋吟游诗人＋驱魔人＋弄臣＋疯子＋刺客＋普卡"
+  ],
+  "rules": {
+    "goodWin": "场上没有存活的恶魔（特殊角色可能改变胜负条件）",
+    "evilWin": "场上仅剩两名存活玩家（特殊角色可能改变胜负条件）",
+    "voteThreshold": "得票达到存活人数一半（向上取整）且唯一最高才会被处决，平票不处决",
+    "deadPlayers": "死亡玩家仍可发言、私聊与投票，但只剩一次幽灵票；死亡玩家角色不公开",
+    "storytellerNeutrality": "说书人不参与玩家私聊，不透露任何玩家身份，仅对新人提供基础策略建议"
+  },
+  "difficultyLevel": 2,
+  "difficultyLabel": "★★☆ 进阶",
+  "recommendedPlayers": "9–12 人",
+  "source": "官方大型剧本",
+  "category": "官方大型"
+}

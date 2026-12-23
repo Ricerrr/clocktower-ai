@@ -1,0 +1,647 @@
+{
+  "id": "garden_dream",
+  "name": "游园惊梦",
+  "en": "Garden Dream (Test)",
+  "difficulty": "中等",
+  "difficultyLevel": 3,
+  "difficultyLabel": "★★★ 中等",
+  "minPlayers": 7,
+  "maxPlayers": 15,
+  "recommendedPlayers": "9–12 人",
+  "source": "官方测试中 · 社区整理",
+  "category": "官方大型（测试）",
+  "description": "纯逻辑与应用逻辑的中级剧本。恶魔不靠夜间屠杀，而靠固定天数与规则取胜；节奏悠闲，但多重真相的叠加对说书人创造力要求很高。",
+  "setup": {
+    "7": {
+      "townsfolk": 5,
+      "outsider": 0,
+      "minion": 1,
+      "demon": 1
+    },
+    "8": {
+      "townsfolk": 5,
+      "outsider": 1,
+      "minion": 1,
+      "demon": 1
+    },
+    "9": {
+      "townsfolk": 5,
+      "outsider": 2,
+      "minion": 1,
+      "demon": 1
+    },
+    "10": {
+      "townsfolk": 7,
+      "outsider": 0,
+      "minion": 2,
+      "demon": 1
+    },
+    "11": {
+      "townsfolk": 7,
+      "outsider": 1,
+      "minion": 2,
+      "demon": 1
+    },
+    "12": {
+      "townsfolk": 7,
+      "outsider": 2,
+      "minion": 2,
+      "demon": 1
+    },
+    "13": {
+      "townsfolk": 9,
+      "outsider": 0,
+      "minion": 3,
+      "demon": 1
+    },
+    "14": {
+      "townsfolk": 9,
+      "outsider": 1,
+      "minion": 3,
+      "demon": 1
+    },
+    "15": {
+      "townsfolk": 9,
+      "outsider": 2,
+      "minion": 3,
+      "demon": 1
+    }
+  },
+  "characters": {
+    "chef": {
+      "id": "chef",
+      "name": "厨师",
+      "en": "Chef",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知有多少对邪恶玩家相邻而坐。",
+      "functions": [
+        "信息",
+        "首夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "0~合理最大相邻邪恶对数中除正确值以外的数字",
+      "notes": "公认暗流涌动最强首夜信息位，能排除大半座位组合；配角时优先保留",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "librarian": {
+      "id": "librarian",
+      "name": "图书管理员",
+      "en": "Librarian",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知两名玩家中某一人的具体外来者身份，或得知本局没有外来者。",
+      "functions": [
+        "信息",
+        "首夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "两名玩家和一个外来者角色，这两名玩家均不是这个外来者角色",
+      "notes": "可用于清点外来者数量；间谍可能被当作外来者",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "bountyhunter": {
+      "id": "bountyhunter",
+      "name": "赏金猎人",
+      "en": "Bounty Hunter",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知一名邪恶玩家。每当你得知的玩家死亡，你会在当晚得知另一名邪恶玩家。[会有一名镇民转变为邪恶阵营]",
+      "functions": [
+        "信息",
+        "首夜",
+        "设置调整"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "一名邪恶玩家与一名被转变的善良玩家",
+      "notes": "须在设置时选定一名镇民转变为邪恶阵营",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "pixie": {
+      "id": "pixie",
+      "name": "小精灵",
+      "en": "Pixie",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知一个在场的镇民角色。如果你\"疯狂\"地证明你是该角色，当他死亡时你获得该角色的能力。",
+      "functions": [
+        "疯狂",
+        "获得能力",
+        "首夜"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "一个在场的镇民角色",
+      "notes": "疯狂判定由说书人把控，获得能力后按该角色规则结算",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "highpriestess": {
+      "id": "highpriestess",
+      "name": "女祭司",
+      "en": "High Priestess",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你会得知一名说书人认为你最应该与其交流的玩家。",
+      "functions": [
+        "信息",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "一名玩家",
+      "notes": "与学者机制接近",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "villageidiot": {
+      "id": "villageidiot",
+      "name": "村夫",
+      "en": "Village Idiot",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你要选择一名玩家：你会得知他的阵营。[+0~2村夫，复数村夫中有一人醉酒]",
+      "functions": [
+        "信息",
+        "每夜",
+        "设置调整"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "善良或邪恶",
+      "notes": "复数村夫中有一人醉酒",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "town_crier": {
+      "id": "town_crier",
+      "name": "城镇公告员",
+      "en": "Town Crier",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚*，你会得知在今天白天时是否有爪牙发起过提名。",
+      "functions": [
+        "信息",
+        "每夜",
+        "提名"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "是/否，与正确值相反",
+      "notes": "结合卖花女孩判断提名者身份",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "oracle": {
+      "id": "oracle",
+      "name": "神谕者",
+      "en": "Oracle",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚*，你会得知有多少名死亡的玩家是邪恶的。",
+      "functions": [
+        "信息",
+        "每夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "0~合理最大邪恶死亡数中除正确值以外的数字",
+      "notes": "信息稳定，适合新手；可帮助判断恶魔是否已死",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "innkeeper": {
+      "id": "innkeeper",
+      "name": "旅店老板",
+      "en": "Innkeeper",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚*，你要选择两名玩家：他们当晚不会死亡，但其中一人会醉酒到下个黄昏。",
+      "functions": [
+        "保护",
+        "醉酒",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "强保护但附带醉酒副作用；可保护自己",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "slayer": {
+      "id": "slayer",
+      "name": "猎手",
+      "en": "Slayer",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每局游戏限一次，你可以在白天公开选择一名玩家：如果他是恶魔，他死亡。",
+      "functions": [
+        "公开",
+        "进攻",
+        "主动"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "公开触发能力，任何人都能伪装使用；选中隐士可能杀死隐士；后期命中率高",
+      "setupModifier": null,
+      "publicAbility": {
+        "trigger": "day",
+        "action": "slayer"
+      },
+      "script": "garden_dream"
+    },
+    "philosopher": {
+      "id": "philosopher",
+      "name": "哲学家",
+      "en": "Philosopher",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每局游戏限一次，在夜晚时，你可以选择一个善良角色：你获得该角色的能力。如果这个角色在场，他醉酒。",
+      "functions": [
+        "获得能力",
+        "醉酒",
+        "限次"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "获得的能力按该角色原本顺序行动；会让在场同角色醉酒",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "farmer": {
+      "id": "farmer",
+      "name": "农夫",
+      "en": "Farmer",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "如果你在夜晚死亡，一名存活的善良玩家会变成农夫。",
+      "functions": [
+        "死亡触发",
+        "阵营增益"
+      ],
+      "difficulty": 3,
+      "newbieSafe": true,
+      "misinfoFormat": "无",
+      "notes": "死亡后仍会转化善良玩家，注意记录转化对象",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "cannibal": {
+      "id": "cannibal",
+      "name": "食人族",
+      "en": "cannibal",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "你拥有上个死于处决的玩家的能力。如果该玩家属于邪恶阵营，你中毒直到下个善良玩家死于处决。",
+      "functions": [
+        "进攻",
+        "中毒"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "首夜序号 0 / 其他夜序号 0；依能力裁定",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "mayor": {
+      "id": "mayor",
+      "name": "镇长",
+      "en": "Mayor",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "当只剩三名玩家存活且当天没有处决时，善良阵营获胜。若你在夜晚即将死亡，可能有其他玩家替你死亡。",
+      "functions": [
+        "胜利条件",
+        "保护",
+        "被动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "残局保险；恶魔攻击镇长时说书人可指定替死者",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "acrobat": {
+      "id": "acrobat",
+      "name": "杂技演员",
+      "en": "Acrobat",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚*，你要选择除自己以外的一名玩家：如果他是邪恶的，你死亡。",
+      "functions": [
+        "信息",
+        "每夜",
+        "死亡触发"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "主动试探型角色",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "puzzlemaster": {
+      "id": "puzzlemaster",
+      "name": "谜语大师",
+      "en": "Puzzle Master",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你会得知一个数字：这是场上与你宣称的阵营不同的玩家数量。",
+      "functions": [
+        "信息",
+        "每夜"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "一个数字",
+      "notes": "依赖玩家宣称，说书人需记录声明",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "sweetheart": {
+      "id": "sweetheart",
+      "name": "心上人",
+      "en": "Sweetheart",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "当你死亡时，会有一名玩家开始醉酒。",
+      "functions": [
+        "醉酒",
+        "死亡触发"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "死亡后指定一人醉酒；与女巫诅咒配合威胁大",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "damsel": {
+      "id": "damsel",
+      "name": "落难少女",
+      "en": "Damsel",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "所有玩家都知道你在场。每局游戏限一次，在白天时，你可以私下告知说书人一名玩家：如果他是恶魔，你与善良阵营获胜。",
+      "functions": [
+        "胜利条件",
+        "公开"
+      ],
+      "difficulty": 5,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "与巡山人、间諜/寡妇等有相克规则",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "barber": {
+      "id": "barber",
+      "name": "理发师",
+      "en": "Barber",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "如果你死亡，在当晚恶魔可以选择两名玩家（不能选择其他恶魔）交换角色。",
+      "functions": [
+        "角色变化",
+        "死亡触发"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "死亡后给恶魔换角色的机会，可制造身份混乱",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "klutz": {
+      "id": "klutz",
+      "name": "呆瓜",
+      "en": "Klutz",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "当你得知你死亡时，你要公开选择一名存活的玩家：如果他是邪恶的，你的阵营落败。",
+      "functions": [
+        "公开",
+        "风险",
+        "胜利条件",
+        "死亡触发"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "公开触发能力；死亡瞬间做高压力抉择",
+      "setupModifier": null,
+      "publicAbility": {
+        "trigger": "on_death",
+        "action": "klutz"
+      },
+      "script": "garden_dream"
+    },
+    "poisoner": {
+      "id": "poisoner",
+      "name": "投毒者",
+      "en": "Poisoner",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "每个夜晚，选择一名玩家，他中毒直到下次入夜，能力失效且可能收到错误信息。",
+      "functions": [
+        "中毒",
+        "扰乱",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "核心扰乱位；首夜毒信息位效果最强；错误信息格式必须合理且整局一致",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "psychopath": {
+      "id": "psychopath",
+      "name": "精神病患者",
+      "en": "Psychopath",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "每个白天，你可以公开选择一名玩家：如果他不是恶魔，他死亡。",
+      "functions": [
+        "进攻",
+        "公开"
+      ],
+      "difficulty": 4,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "公开选择机制，任何玩家都可伪装其发言",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "assassin": {
+      "id": "assassin",
+      "name": "刺客",
+      "en": "Assassin",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "每局游戏限一次，在夜晚时*，你可以选择一名玩家：他死亡，即使因为任何原因让他不会死亡。",
+      "functions": [
+        "进攻",
+        "限次",
+        "额外死亡"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "无视免死与保护，时机是关键",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "baron": {
+      "id": "baron",
+      "name": "男爵",
+      "en": "Baron",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "会有额外的外来者在场。[+2 外来者]",
+      "functions": [
+        "设置调整",
+        "被动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "[+2外来者 -2村民]；让好人无法用标准人数表清点外来者，适合老手局",
+      "setupModifier": {
+        "townsfolk": -2,
+        "outsider": 2
+      },
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "scarlet_woman": {
+      "id": "scarlet_woman",
+      "name": "红唇女郎",
+      "en": "Scarlet Woman",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "如果大于等于五名玩家存活时（旅行者不计算在内）恶魔死亡，你变成那个恶魔。",
+      "functions": [
+        "继任",
+        "保护",
+        "被动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "给邪恶阵营兜底；使猎手前期开枪收益下降",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    },
+    "leviathan": {
+      "id": "leviathan",
+      "name": "利维坦",
+      "en": "leviathan",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "如果多于一名善良玩家被处决，邪恶阵营获胜。所有玩家都知道利维坦在场。在第五个白天结束时，邪恶阵营获胜。",
+      "functions": [
+        "信息",
+        "进攻"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "首夜序号 53 / 其他夜序号 73；放置利维坦的第一天标记，宣告利维坦在场，现在是第一天。",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "garden_dream"
+    }
+  },
+  "nightOrder": {
+    "first": [
+      {
+        "step": "minion_group",
+        "label": "邪恶阵营互认",
+        "guide": true
+      },
+      {
+        "step": "leviathan",
+        "label": "宣布利维坦在场 · 第 1 天",
+        "guide": true
+      },
+      {
+        "step": "bountyhunter",
+        "label": "赏金猎人得知邪恶玩家",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：首夜无死亡",
+        "guide": true
+      }
+    ],
+    "other": [
+      {
+        "step": "guide",
+        "label": "按夜序唤醒：投毒者/刺客/旅店老板/哲学家/城镇公告员/神谕者等",
+        "guide": true
+      },
+      {
+        "step": "town_crier",
+        "label": "城镇公告员得知爪牙是否提名",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "利维坦天数推进与处决检查",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：宣告死亡与天数",
+        "guide": true
+      }
+    ]
+  },
+  "suggestedSetups": [
+    "厨师＋图书管理员＋赏金猎人＋小精灵＋女祭司＋村夫＋城镇公告员＋神谕者＋旅店老板＋猎手｜利维坦"
+  ],
+  "rules": {
+    "goodWin": "场上没有存活的恶魔（特殊角色可能改变胜负条件）",
+    "evilWin": "场上仅剩两名存活玩家（特殊角色可能改变胜负条件）",
+    "voteThreshold": "得票达到存活人数一半（向上取整）且唯一最高才会被处决，平票不处决",
+    "deadPlayers": "死亡玩家仍可发言、私聊与投票，但只剩一次幽灵票；死亡玩家角色不公开",
+    "storytellerNeutrality": "说书人不参与玩家私聊，不透露任何玩家身份，仅对新人提供基础策略建议"
+  }
+}

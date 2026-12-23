@@ -1,0 +1,320 @@
+{
+  "id": "no_greater_joy",
+  "name": "无上愉悦",
+  "en": "No Greater Joy (汀西维尔)",
+  "difficulty": "入门",
+  "difficultyLevel": 1,
+  "difficultyLabel": "★ 入门",
+  "minPlayers": 5,
+  "maxPlayers": 6,
+  "recommendedPlayers": "6 人",
+  "source": "官方小型剧本 · 博物馆 JSON",
+  "category": "官方小型",
+  "description": "官方第一个小型剧本，短时、吵闹、易理解，20 分钟左右一局。全部角色来自前三个官方剧本，适合人数少或想连开几局时。",
+  "setup": {
+    "5": {
+      "townsfolk": 3,
+      "outsider": 0,
+      "minion": 1,
+      "demon": 1
+    },
+    "6": {
+      "townsfolk": 3,
+      "outsider": 1,
+      "minion": 1,
+      "demon": 1
+    }
+  },
+  "characters": {
+    "investigator": {
+      "id": "investigator",
+      "name": "调查员",
+      "en": "Investigator",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知两名玩家和一个爪牙角色：这两名玩家之一是该角色（或者你会得知没有爪牙在场）。",
+      "functions": [
+        "信息",
+        "首夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "本局没有爪牙",
+      "notes": "对邪恶阵营威胁极大，通常考虑给假信息或安排隐士干扰；不宜与厨师/共情者堆叠",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "no_greater_joy"
+    },
+    "empath": {
+      "id": "empath",
+      "name": "共情者",
+      "en": "Empath",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你会得知与你邻近的两名存活的玩家中邪恶玩家的数量。",
+      "functions": [
+        "信息",
+        "每夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "0~2中除正确值以外的数字",
+      "notes": "座次关键：避免邪恶恰好坐在两侧；中后期收割能力强，恶魔优先刀；隐士可注册为邪恶",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "no_greater_joy"
+    },
+    "chambermaid": {
+      "id": "chambermaid",
+      "name": "侍女",
+      "en": "Chambermaid",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你要选择除你以外的两名存活的玩家：你会得知他们中有几人在当晚因其自身能力而被唤醒。",
+      "functions": [
+        "信息",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "0~2中除正确值以外的数字",
+      "notes": "能抓出夜间行动者，是识破伪装的关键；中毒时给错误数字",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "no_greater_joy"
+    },
+    "clockmaker": {
+      "id": "clockmaker",
+      "name": "钟表匠",
+      "en": "Clockmaker",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知恶魔与爪牙之间最近的距离。（邻座的玩家距离为1）",
+      "functions": [
+        "信息",
+        "首夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "1~(总人数-爪牙数+1)/2 中除正确值以外的数字",
+      "notes": "首夜即可定位邪恶抱团区间；不宜与占卜/共情类堆叠过多",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "no_greater_joy"
+    },
+    "artist": {
+      "id": "artist",
+      "name": "艺术家",
+      "en": "Artist",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每局游戏限一次，在白天时，你可以私下询问说书人一个是非问题，你会得知该问题的答案。",
+      "functions": [
+        "信息",
+        "拜访说书人",
+        "限次",
+        "白天"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "是/否，与正确值相反，极少数可答“我不知道”",
+      "notes": "可问关于任何事的是非题；说书人诚实但不必透露身份",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "no_greater_joy"
+    },
+    "sage": {
+      "id": "sage",
+      "name": "贤者",
+      "en": "Sage",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "如果恶魔杀死了你，在当晚你会被唤醒并得知两名玩家，其中一名是杀死你的那个恶魔。",
+      "functions": [
+        "信息",
+        "死亡触发"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "两名均不是杀死你的恶魔",
+      "notes": "死亡后提供关键指认；中毒时给错",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "no_greater_joy"
+    },
+    "drunk": {
+      "id": "drunk",
+      "name": "酒鬼",
+      "en": "Drunk",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "你不知道你是酒鬼。你以为你是一个镇民角色，但其实你不是。",
+      "functions": [
+        "认知覆盖",
+        "醉酒",
+        "信息误导"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "不适用",
+      "notes": "认知覆盖：配一个不在场的村民身份；其所有信息都应为假，但格式必须合规；给新人体验极差",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "no_greater_joy"
+    },
+    "klutz": {
+      "id": "klutz",
+      "name": "呆瓜",
+      "en": "Klutz",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "当你得知你死亡时，你要公开选择一名存活的玩家：如果他是邪恶的，你的阵营落败。",
+      "functions": [
+        "公开",
+        "风险",
+        "胜利条件",
+        "死亡触发"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "公开触发能力；死亡瞬间做高压力抉择",
+      "setupModifier": null,
+      "publicAbility": {
+        "trigger": "on_death",
+        "action": "klutz"
+      },
+      "script": "no_greater_joy"
+    },
+    "scarlet_woman": {
+      "id": "scarlet_woman",
+      "name": "红唇女郎",
+      "en": "Scarlet Woman",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "如果大于等于五名玩家存活时（旅行者不计算在内）恶魔死亡，你变成那个恶魔。",
+      "functions": [
+        "继任",
+        "保护",
+        "被动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "给邪恶阵营兜底；使猎手前期开枪收益下降",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "no_greater_joy"
+    },
+    "baron": {
+      "id": "baron",
+      "name": "男爵",
+      "en": "Baron",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "会有额外的外来者在场。[+2 外来者]",
+      "functions": [
+        "设置调整",
+        "被动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "[+2外来者 -2村民]；让好人无法用标准人数表清点外来者，适合老手局",
+      "setupModifier": {
+        "townsfolk": -2,
+        "outsider": 2
+      },
+      "publicAbility": null,
+      "script": "no_greater_joy"
+    },
+    "imp": {
+      "id": "imp",
+      "name": "小恶魔",
+      "en": "Imp",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择一名玩家：他死亡。如果你以这种方式自杀，一名爪牙会变成小恶魔。",
+      "functions": [
+        "击杀",
+        "进攻",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "自杀传位给爪牙；7人及以上首夜互认，5-6人不互认",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "no_greater_joy"
+    }
+  },
+  "nightOrder": {
+    "first": [
+      {
+        "step": "minion_group",
+        "label": "5-6人局：邪恶阵营不互认（依规则）",
+        "guide": true
+      },
+      {
+        "step": "investigator",
+        "label": "调查员获取信息",
+        "guide": true
+      },
+      {
+        "step": "empath",
+        "label": "共情者获取信息",
+        "guide": true
+      },
+      {
+        "step": "chambermaid",
+        "label": "侍女获取信息",
+        "guide": true
+      },
+      {
+        "step": "clockmaker",
+        "label": "钟表匠获取信息",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：首夜无死亡",
+        "guide": true
+      }
+    ],
+    "other": [
+      {
+        "step": "empath",
+        "label": "共情者获取信息",
+        "guide": true
+      },
+      {
+        "step": "chambermaid",
+        "label": "侍女获取信息",
+        "guide": true
+      },
+      {
+        "step": "imp_kill",
+        "label": "小恶魔选择击杀目标",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：宣告死亡",
+        "guide": true
+      }
+    ]
+  },
+  "suggestedSetups": [
+    "调查员＋共情者＋侍女＋钟表匠＋艺术家＋贤者｜酒鬼＋呆瓜｜红唇女郎＋男爵｜小恶魔"
+  ],
+  "rules": {
+    "goodWin": "场上没有存活的恶魔（特殊角色可能改变胜负条件）",
+    "evilWin": "场上仅剩两名存活玩家（特殊角色可能改变胜负条件）",
+    "voteThreshold": "得票达到存活人数一半（向上取整）且唯一最高才会被处决，平票不处决",
+    "deadPlayers": "死亡玩家仍可发言、私聊与投票，但只剩一次幽灵票；死亡玩家角色不公开",
+    "storytellerNeutrality": "说书人不参与玩家私聊，不透露任何玩家身份，仅对新人提供基础策略建议"
+  }
+}

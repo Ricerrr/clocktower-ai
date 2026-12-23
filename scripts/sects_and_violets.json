@@ -1,0 +1,700 @@
+{
+  "id": "sects_and_violets",
+  "name": "梦殒春宵",
+  "en": "Sects & Violets",
+  "difficulty": "中等",
+  "description": "高信息量与逻辑逆推剧本。角色与阵营会变化，存在「疯狂」机制，恶魔可让所有镇民信息全假。支持说书人裁定卡辅助带局。",
+  "minPlayers": 7,
+  "maxPlayers": 15,
+  "setup": {
+    "7": {
+      "townsfolk": 5,
+      "outsider": 0,
+      "minion": 1,
+      "demon": 1
+    },
+    "8": {
+      "townsfolk": 5,
+      "outsider": 1,
+      "minion": 1,
+      "demon": 1
+    },
+    "9": {
+      "townsfolk": 5,
+      "outsider": 2,
+      "minion": 1,
+      "demon": 1
+    },
+    "10": {
+      "townsfolk": 7,
+      "outsider": 0,
+      "minion": 2,
+      "demon": 1
+    },
+    "11": {
+      "townsfolk": 7,
+      "outsider": 1,
+      "minion": 2,
+      "demon": 1
+    },
+    "12": {
+      "townsfolk": 7,
+      "outsider": 2,
+      "minion": 2,
+      "demon": 1
+    },
+    "13": {
+      "townsfolk": 9,
+      "outsider": 0,
+      "minion": 3,
+      "demon": 1
+    },
+    "14": {
+      "townsfolk": 9,
+      "outsider": 1,
+      "minion": 3,
+      "demon": 1
+    },
+    "15": {
+      "townsfolk": 9,
+      "outsider": 2,
+      "minion": 3,
+      "demon": 1
+    }
+  },
+  "characters": {
+    "clockmaker": {
+      "id": "clockmaker",
+      "name": "钟表匠",
+      "en": "Clockmaker",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个夜晚，你会得知恶魔与爪牙之间最近的距离（邻座的玩家距离为1）。",
+      "functions": [
+        "信息",
+        "首夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "1~(总人数-爪牙数+1)/2 中除正确值以外的数字",
+      "notes": "首夜即可定位邪恶抱团区间；不宜与占卜/共情类堆叠过多",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "dreamer": {
+      "id": "dreamer",
+      "name": "筑梦师",
+      "en": "Dreamer",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你要选择除你及旅行者以外的一名玩家：你会得知一个善良角色和一个邪恶角色，该玩家是其中一个角色。",
+      "functions": [
+        "信息",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "同阵营的相反角色组合",
+      "notes": "信息量大但需交叉验证；中毒时按格式给错",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "snake_charmer": {
+      "id": "snake_charmer",
+      "name": "舞蛇人",
+      "en": "Snake Charmer",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你要选择一名存活的玩家：如果你选中了恶魔，你和他交换角色和阵营，然后他中毒。",
+      "functions": [
+        "阵营转变",
+        "角色变化",
+        "每夜",
+        "主动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "选中恶魔则自己变恶魔；注意不能欺骗醉/毒者的阵营变化",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "mathematician": {
+      "id": "mathematician",
+      "name": "数学家",
+      "en": "Mathematician",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚，你会得知有多少名玩家的能力因为其他角色的能力而未正常生效。",
+      "functions": [
+        "信息",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "0~玩家数-2 中除正确值以外的数字",
+      "notes": "能反推中毒/醉酒范围，是识破诺-达鲺与涡流的关键",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "flowergirl": {
+      "id": "flowergirl",
+      "name": "卖花女孩",
+      "en": "Flowergirl",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚*，你会得知在今天白天时是否有恶魔投过票。",
+      "functions": [
+        "信息",
+        "每夜",
+        "投票"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "是/否，与正确值相反",
+      "notes": "恶魔为自保常不投票；与城镇公告员互补",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "town_crier": {
+      "id": "town_crier",
+      "name": "城镇公告员",
+      "en": "Town Crier",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚*，你会得知在今天白天时是否有爪牙发起过提名。",
+      "functions": [
+        "信息",
+        "每夜",
+        "提名"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "是/否，与正确值相反",
+      "notes": "结合卖花女孩判断提名者身份",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "oracle": {
+      "id": "oracle",
+      "name": "神谕者",
+      "en": "Oracle",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个夜晚*，你会得知有多少名死亡的玩家是邪恶的。",
+      "functions": [
+        "信息",
+        "每夜"
+      ],
+      "difficulty": 1,
+      "newbieSafe": true,
+      "misinfoFormat": "0~合理最大邪恶死亡数中除正确值以外的数字",
+      "notes": "信息稳定，适合新手；可帮助判断恶魔是否已死",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "savant": {
+      "id": "savant",
+      "name": "博学者",
+      "en": "Savant",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每个白天，你可以私下询问说书人以得知两条信息：一个是正确的，一个是错误的。",
+      "functions": [
+        "信息",
+        "拜访说书人",
+        "白天"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "两条均错误",
+      "notes": "由说书人创作一真一假，不能超出能力范围；适合活跃提问的老手",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "seamstress": {
+      "id": "seamstress",
+      "name": "女裁缝",
+      "en": "Seamstress",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每局游戏限一次，在夜晚时，你可以选择除你以外的两名玩家：你会得知他们是否为同一阵营。",
+      "functions": [
+        "信息",
+        "限次",
+        "主动"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "是/否，与正确值相反",
+      "notes": "一次性阵营确认，时机很关键",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "philosopher": {
+      "id": "philosopher",
+      "name": "哲学家",
+      "en": "Philosopher",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每局游戏限一次，在夜晚时，你可以选择一个善良角色：你获得该角色的能力。如果这个角色在场，他醉酒。",
+      "functions": [
+        "获得能力",
+        "醉酒",
+        "限次"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "获得的能力按该角色原本顺序行动；会让在场同角色醉酒",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "artist": {
+      "id": "artist",
+      "name": "艺术家",
+      "en": "Artist",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "每局游戏限一次，在白天时，你可以私下询问说书人一个是非问题，你会得知该问题的答案。",
+      "functions": [
+        "信息",
+        "拜访说书人",
+        "限次",
+        "白天"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "是/否，与正确值相反，极少数可答“我不知道”",
+      "notes": "可问关于任何事的是非题；说书人诚实但不必透露身份",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "juggler": {
+      "id": "juggler",
+      "name": "杂耍艺人",
+      "en": "Juggler",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "在你的首个白天，你可以公开猜测任意玩家的角色最多五次。在当晚，你会得知猜测正确的角色数量。",
+      "functions": [
+        "公开",
+        "信息",
+        "首夜/首日"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "0~5 中除正确值外的数字，通常不超过实际猜测数",
+      "notes": "公开触发能力；伪装者同样可宣称使用",
+      "setupModifier": null,
+      "publicAbility": {
+        "trigger": "first_day",
+        "action": "juggler"
+      }
+    },
+    "sage": {
+      "id": "sage",
+      "name": "贤者",
+      "en": "Sage",
+      "type": "townsfolk",
+      "alignment": "good",
+      "ability": "如果恶魔杀死了你，在当晚你会被唤醒并得知两名玩家，其中一名是杀死你的那个恶魔。",
+      "functions": [
+        "信息",
+        "死亡触发"
+      ],
+      "difficulty": 2,
+      "newbieSafe": true,
+      "misinfoFormat": "两名均不是杀死你的恶魔",
+      "notes": "死亡后提供关键指认；中毒时给错",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "mutant": {
+      "id": "mutant",
+      "name": "畸形秀演员",
+      "en": "Mutant",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "如果你“疯狂”地证明自己是外来者，你可能被处决。",
+      "functions": [
+        "疯狂",
+        "风险",
+        "被动"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "疯狂规则：须努力说服他人自己是外来者，否则可能被处决",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "sweetheart": {
+      "id": "sweetheart",
+      "name": "心上人",
+      "en": "Sweetheart",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "当你死亡时，会有一名玩家开始醉酒。",
+      "functions": [
+        "醉酒",
+        "死亡触发"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "死亡后指定一人醉酒；与女巫诅咒配合威胁大",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "barber": {
+      "id": "barber",
+      "name": "理发师",
+      "en": "Barber",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "如果你死亡，在当晚恶魔可以选择两名玩家（不能选择其他恶魔）交换角色。",
+      "functions": [
+        "角色变化",
+        "死亡触发"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "死亡后给恶魔换角色的机会，可制造身份混乱",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "klutz": {
+      "id": "klutz",
+      "name": "呆瓜",
+      "en": "Klutz",
+      "type": "outsider",
+      "alignment": "good",
+      "ability": "当你得知你死亡时，你要公开选择一名存活的玩家：如果他是邪恶的，你的阵营落败。",
+      "functions": [
+        "公开",
+        "风险",
+        "胜利条件",
+        "死亡触发"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "公开触发能力；死亡瞬间做高压力抉择",
+      "setupModifier": null,
+      "publicAbility": {
+        "trigger": "on_death",
+        "action": "klutz"
+      }
+    },
+    "evil_twin": {
+      "id": "evil_twin",
+      "name": "镜像双子",
+      "en": "Evil Twin",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "你与一名对立阵营的玩家互相知道对方是什么角色。如果其中善良玩家被处决，邪恶阵营获胜。如果你们都存活，善良阵营无法获胜。",
+      "functions": [
+        "胜利条件",
+        "信息",
+        "首夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "得知对应玩家和错误角色，或非对应玩家和任意角色",
+      "notes": "强压制：双方都活时善良不能赢；需 Benjamin 式谨慎处理处决",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "witch": {
+      "id": "witch",
+      "name": "女巫",
+      "en": "Witch",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "每个夜晚，你要选择一名玩家：如果他明天白天发起提名，他死亡。如果只有三名存活的玩家，你失去此能力。",
+      "functions": [
+        "进攻",
+        "每夜",
+        "提名"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "诅咒可公开暗示以吓阻提名；3人局失效",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "cerenovus": {
+      "id": "cerenovus",
+      "name": "洗脑师",
+      "en": "Cerenovus",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "每个夜晚，你要选择一名玩家和一个善良角色。他明天白天和夜晚需要“疯狂”地证明自己是这个角色，不然他可能被处决。",
+      "functions": [
+        "疯狂",
+        "每夜",
+        "扰乱"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "疯狂不等于撒谎，是努力说服；未照做可被处决",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "pit_hag": {
+      "id": "pit_hag",
+      "name": "麻脸巫婆",
+      "en": "Pit-Hag",
+      "type": "minion",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择一名玩家和一个角色，如果该角色不在场，他变成该角色。如果因此创造了一个恶魔，当晚的死亡由说书人决定。",
+      "functions": [
+        "角色变化",
+        "设置调整",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "可创造新恶魔或外来者，需严格控制设置调整与平衡",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "fang_gu": {
+      "id": "fang_gu",
+      "name": "方古",
+      "en": "Fang Gu",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择一名玩家：他死亡。被该能力杀死的外来者改为变成邪恶的方古且你代替他死亡，但每局游戏仅能成功转化一次。[+1外来者]",
+      "functions": [
+        "击杀",
+        "阵营转变",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "[+1外来者]；转化外来者后恶魔换位，追猎变成一场追逐",
+      "setupModifier": {
+        "outsider": 1,
+        "townsfolk": -1
+      },
+      "publicAbility": null
+    },
+    "vigormortis": {
+      "id": "vigormortis",
+      "name": "亡骨魔",
+      "en": "Vigormortis",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择一名玩家：他死亡。被你杀死的爪牙保留他的能力，且与他邻近的两名镇民之一中毒。[-1外来者]",
+      "functions": [
+        "击杀",
+        "中毒",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "[-1外来者]；杀爪牙可让其继续行动并毒两名镇民",
+      "setupModifier": {
+        "outsider": -1,
+        "townsfolk": 1
+      },
+      "publicAbility": null
+    },
+    "no_dashii": {
+      "id": "no_dashii",
+      "name": "诺-达鲺",
+      "en": "No Dashii",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择一名玩家：他死亡。与你邻近的两名镇民中毒。",
+      "functions": [
+        "击杀",
+        "中毒",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "两侧镇民持续中毒；识破中毒来源即可定位恶魔",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    },
+    "vortox": {
+      "id": "vortox",
+      "name": "涡流",
+      "en": "Vortox",
+      "type": "demon",
+      "alignment": "evil",
+      "ability": "每个夜晚*，你要选择一名玩家：他死亡。镇民玩家的能力都会产生错误信息。如果白天没人被处决，邪恶阵营获胜。",
+      "functions": [
+        "击杀",
+        "信息误导",
+        "胜利条件",
+        "每夜"
+      ],
+      "difficulty": 3,
+      "newbieSafe": false,
+      "misinfoFormat": "无",
+      "notes": "所有镇民信息全假，玩家需反向推理；白天必须处决",
+      "setupModifier": null,
+      "publicAbility": null,
+      "script": "sects_and_violets"
+    }
+  },
+  "nightOrder": {
+    "first": [
+      {
+        "step": "minion_group",
+        "label": "所有爪牙互认并得知恶魔",
+        "guide": true
+      },
+      {
+        "step": "demon_info",
+        "label": "恶魔得知爪牙与不在场善良角色",
+        "guide": true
+      },
+      {
+        "step": "clockmaker",
+        "label": "钟表匠得知恶魔与爪牙最近距离",
+        "guide": true
+      },
+      {
+        "step": "philosopher",
+        "label": "哲学家获取一个善良角色能力",
+        "guide": true
+      },
+      {
+        "step": "poison",
+        "label": "诺-达鲺使邻近两名镇民中毒",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：宣告首夜无死亡",
+        "guide": true
+      }
+    ],
+    "other": [
+      {
+        "step": "snake_charmer",
+        "label": "舞蛇人选择一名存活玩家",
+        "guide": true
+      },
+      {
+        "step": "philosopher",
+        "label": "哲学家获取能力",
+        "guide": true
+      },
+      {
+        "step": "poison",
+        "label": "诺-达鲺/亡骨魔施加中毒",
+        "guide": true
+      },
+      {
+        "step": "dreamer",
+        "label": "筑梦师选择一名玩家",
+        "guide": true
+      },
+      {
+        "step": "flowergirl",
+        "label": "卖花女孩得知恶魔是否投票",
+        "guide": true
+      },
+      {
+        "step": "town_crier",
+        "label": "城镇公告员得知爪牙是否提名",
+        "guide": true
+      },
+      {
+        "step": "oracle",
+        "label": "神谕者得知死亡玩家中邪恶数量",
+        "guide": true
+      },
+      {
+        "step": "seamstress",
+        "label": "女裁缝（限一次）查验同阵营",
+        "guide": true
+      },
+      {
+        "step": "witch",
+        "label": "女巫诅咒一名玩家",
+        "guide": true
+      },
+      {
+        "step": "cerenovus",
+        "label": "洗脑师指定疯狂身份",
+        "guide": true
+      },
+      {
+        "step": "pit_hag",
+        "label": "麻脸巫婆改变一名玩家角色",
+        "guide": true
+      },
+      {
+        "step": "imp_kill",
+        "label": "恶魔执行夜间击杀",
+        "guide": true
+      },
+      {
+        "step": "sage",
+        "label": "贤者死亡时得知两名玩家含恶魔",
+        "guide": true
+      },
+      {
+        "step": "mathematician",
+        "label": "数学家得知能力未生效人数",
+        "guide": true
+      },
+      {
+        "step": "guide",
+        "label": "黎明：宣告死亡与复活",
+        "guide": true
+      }
+    ]
+  },
+  "suggestedSetups": [
+    "钟表匠＋神谕者＋女裁缝＋艺术家＋杂耍艺人＋呆瓜＋女巫＋诺-达鲺",
+    "舞蛇人＋筑梦师＋卖花女孩＋博学者＋理发师＋呆瓜＋麻脸巫婆＋方古"
+  ],
+  "rules": {
+    "goodWin": "场上没有存活的恶魔（特殊角色可能改变胜负条件）",
+    "evilWin": "场上仅剩两名存活玩家（特殊角色可能改变胜负条件）",
+    "voteThreshold": "得票达到存活人数一半（向上取整）且唯一最高才会被处决，平票不处决",
+    "deadPlayers": "死亡玩家仍可发言、私聊与投票，但只剩一次幽灵票；死亡玩家角色不公开",
+    "storytellerNeutrality": "说书人不参与玩家私聊，不透露任何玩家身份，仅对新人提供基础策略建议"
+  },
+  "difficultyLevel": 3,
+  "difficultyLabel": "★★★ 中等",
+  "recommendedPlayers": "9–12 人",
+  "source": "官方大型剧本",
+  "category": "官方大型"
+}

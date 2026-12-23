@@ -1,0 +1,26 @@
+{
+  "name": "clocktower-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "血染钟楼 AI 说书人：剧本驱动规则引擎 + 本地局域网双端圆桌联机（说书人端 / 玩家手机端）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test_rules.js && node test_e2e.js && node test_expanded.js",
+    "test:dual": "node test_dual.js"
+  },
+  "keywords": [
+    "blood-on-the-clocktower",
+    "botc",
+    "storyteller",
+    "ai",
+    "lan"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

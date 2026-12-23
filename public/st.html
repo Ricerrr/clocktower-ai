@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>说书人端 · 染·钟楼谜团 AI 说书人</title>
+  <link rel="stylesheet" href="dual.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">✦</div>
+      <div><div class="brand-title">说书人端</div><div class="brand-sub">染 · 钟楼谜团 · 本地圆桌联机</div></div>
+    </div>
+    <div class="topbar-right">
+      <span id="lanInfo" class="pill">局域网连接中…</span>
+      <a class="btn btn-ghost btn-sm" href="/player.html" target="_blank">打开玩家端</a>
+      <a class="btn btn-ghost btn-sm" href="/">旧版综合页</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- 开局大厅 -->
+    <section id="lobby">
+      <div class="card">
+        <div class="card-head"><h2>1. 选择板子（难度由高到低）</h2><span id="scriptCount" class="pill gold">10 个板子</span></div>
+        <p class="hint">每张卡片标注适合人数与推荐人数；点选后可直接配角开局，也可拍照 / 粘贴板子由 AI 识别生成。</p>
+        <div id="scriptGrid" class="script-grid"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>2. 开局设置</h2>
+          <div class="row"><button id="detectBtn" class="btn btn-ghost btn-sm">拍照 / 粘贴识别板子</button></div>
+        </div>
+        <div id="selectedScriptInfo" class="hint"></div>
+        <div class="row">
+          <div style="width:140px"><label class="field-label">玩家人数</label><input id="playerCount" type="number" class="input" value="9"></div>
+          <div style="width:260px"><label class="field-label">房间名称</label><input id="roomName" class="input" placeholder="例如：周末圆桌局"></div>
+          <div style="width:180px"><label class="field-label">核对模式</label>
+            <select id="reviewMode" class="input"><option value="human_review">真人说书人核对（AI 先答）</option><option value="auto_ai">纯 AI 自动回答</option></select>
+          </div>
+        </div>
+        <div class="row"><label class="field-label" style="margin:0">玩家名单（按现实围坐顺序填写）</label></div>
+        <div id="setupPlayers" class="row" style="gap:6px"></div>
+        <div class="row">
+          <button id="genNames" class="btn btn-ghost btn-sm">按人数生成</button>
+          <button id="addName" class="btn btn-ghost btn-sm">+ 添加</button>
+          <div class="grow"></div>
+          <button id="previewBtn" class="btn btn-ghost">AI 配角预览</button>
+          <button id="startBtn" class="btn btn-accent">创建对局并生成玩家链接 →</button>
+        </div>
+        <div id="setupReport" class="hint"></div>
+      </div>
+    </section>
+
+    <!-- 带局控制台 -->
+    <section id="desk" class="hidden">
+      <div class="card">
+        <div class="card-head">
+          <h2 id="deskTitle">圆桌 · 座位按现实位置排序</h2>
+          <div class="row">
+            <span id="phaseBadge" class="pill gold"></span>
+            <button id="showSheetBtn" class="btn btn-ghost btn-sm">查看本板全部角色能力</button>
+            <button id="backLobby" class="btn btn-ghost btn-sm">返回开局大厅</button>
+          </div>
+        </div>
+        <div id="shareArea" class="card" style="background:var(--surface2)"></div>
+        <div id="roundTable" class="round-table"></div>
+        <p class="hint">点击圆桌上的座位可调整现实位置（上移 / 下移），或点开玩家链接发给对应手机；座次变化会实时影响共情者、厨师等邻座能力。</p>
+        <div id="actionBar" class="row"></div>
+      </div>
+
+      <div class="st-grid">
+        <div>
+          <div class="card">
+            <div class="card-head"><h2>AI 草稿 → 真人核对 → 确认发送</h2><span id="pendingCount" class="pill gold">待核对 0</span></div>
+            <p class="hint">玩家提问或使用能力时，AI 先生成草稿；由你核对、改写后点击「确认发送」才会送达玩家。</p>
+            <div id="approvalList"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>公开频道</h2><span class="pill">玩家可见</span></div>
+            <div id="publicLog" class="log-box"></div>
+          </div>
+        </div>
+        <div>
+          <div class="card">
+            <div class="card-head"><h2>夜序与魔典</h2><span id="misinfoBadge" class="pill"></span></div>
+            <div id="nightSteps" class="st-steps"></div>
+            <div id="cardsBox" class="hint"></div>
+            <div id="grimoireBox"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>说书人控制台 AI</h2><span id="aiMode" class="pill">本地裁定模式</span></div>
+            <div id="aiLog" class="ai-log"><div class="hint">询问裁定依据、局势平衡、角色作用或夜序处理。AI 只给建议，不替你改魔典。</div></div>
+            <div class="row"><input id="aiInput" class="input grow" placeholder="例如：共情者中毒时如何给信息？"><button id="aiAskBtn" class="btn btn-accent btn-sm">询问 AI</button></div>
+            <div id="aiMeta" class="hint"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>邪恶密语室</h2>
+              <label class="hint" style="margin:0;cursor:pointer"><input type="checkbox" id="evilViewToggle"> 说书人查看内容（默认关闭）</label>
+            </div>
+            <div id="evilMonitor" class="hint">密语室内容默认对说书人不可见，符合官方规则；需要线下核对时可开启上方开关。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-card card">
+      <div class="card-head"><h2 id="modalTitle"></h2><button id="modalClose" class="btn btn-ghost btn-sm">关闭</button></div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="shared.js"></script>
+  <script src="st.js"></script>
+</body>
+</html>

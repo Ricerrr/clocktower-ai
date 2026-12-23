@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>染·钟楼谜团 — AI 说书人引擎</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">✦</div>
+      <div>
+        <div class="brand-title">染 · 钟楼谜团</div>
+        <div class="brand-sub">剧本驱动的 AI 说书人引擎</div>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button class="tab active" data-tab="setup">开局与配角</button>
+      <button class="tab" data-tab="room">对局房间</button>
+      <button class="tab" data-tab="script">剧本工坊</button>
+    </nav>
+    <div class="topbar-right">
+      <label class="tts-toggle"><input type="checkbox" id="ttsEnabled" checked> 死亡播报朗读</label>
+    </div>
+  </header>
+
+  <main>
+    <!-- ===== 开局与配角 ===== -->
+    <section id="tab-setup" class="tab-panel active">
+      <div class="setup-grid">
+        <div class="card">
+          <div class="card-head"><h2>1. 选择剧本与人数</h2><span class="pill">剧本驱动</span></div>
+          <label class="field-label">剧本</label>
+          <select id="scriptSelect" class="input"></select>
+          <p id="scriptDesc" class="hint"></p>
+          <div class="row">
+            <div class="grow">
+              <label class="field-label">玩家人数</label>
+              <input id="playerCount" type="number" min="5" max="15" value="8" class="input">
+            </div>
+            <div class="grow">
+              <label class="field-label">房间名称</label>
+              <input id="roomName" class="input" placeholder="例如：周末新手局">
+            </div>
+          </div>
+          <div class="row">
+            <div class="grow">
+              <label class="field-label">每人发言时长（秒）</label>
+              <input id="speechSeconds" type="number" min="30" max="300" value="90" class="input">
+            </div>
+          </div>
+          <div id="setupChart" class="setup-chart"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>2. 玩家画像</h2><button id="genPlayers" class="btn btn-ghost btn-sm">按人数生成名单</button></div>
+          <p class="hint">画像用于配角评分：让擅长信息的人拿信息位、擅长发言的人拿公开位，新人避开高难度与惩罚性角色。</p>
+          <div id="playerList" class="player-list"></div>
+          <div class="row">
+            <button id="addPlayer" class="btn btn-ghost btn-sm">+ 添加玩家</button>
+            <div class="grow"></div>
+            <button id="previewAssign" class="btn btn-primary">智能配角并评估平衡</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="assignResult" class="card hidden">
+        <div class="card-head"><h2>3. 配角方案与平衡评估</h2><div class="row">
+          <button id="rerollAssign" class="btn btn-ghost btn-sm">重新洗牌</button>
+          <button id="startGame" class="btn btn-accent">开始对局 →</button>
+        </div></div>
+        <div id="balanceReport" class="balance-report"></div>
+        <div id="assignTable" class="assign-table"></div>
+      </div>
+    </section>
+
+    <!-- ===== 对局房间 ===== -->
+    <section id="tab-room" class="tab-panel">
+      <div id="roomEmpty" class="card empty-state">
+        <h2>还没有进行中的对局</h2>
+        <p>先在「开局与配角」中配角并开始对局，或输入已有房间号加入。</p>
+        <div class="row center">
+          <input id="joinGameId" class="input" style="width:220px" placeholder="房间号 G...">
+          <input id="joinPlayerId" class="input" style="width:220px" placeholder="你的玩家 ID">
+          <button id="joinGame" class="btn btn-primary">进入房间</button>
+        </div>
+      </div>
+      <div id="roomBody" class="hidden">
+        <div class="room-header card">
+          <div>
+            <div class="room-title" id="roomTitle"></div>
+            <div class="room-meta" id="roomMeta"></div>
+          </div>
+          <div class="row wrap">
+            <label class="field-label" style="margin:0">当前视角</label>
+            <select id="identitySelect" class="input" style="width:200px"></select>
+            <button id="refreshBtn" class="btn btn-ghost btn-sm">刷新</button>
+          </div>
+        </div>
+        <div class="room-grid">
+          <!-- 左：座位 -->
+          <div class="card side-panel">
+            <div class="card-head"><h2>城镇广场</h2><span id="aliveCount" class="pill"></span></div>
+            <div id="seatList" class="seat-list"></div>
+          </div>
+          <!-- 中：公聊与流程 -->
+          <div class="card main-panel">
+            <div class="card-head"><h2>公开频道</h2><span id="phaseBadge" class="pill"></span></div>
+            <div id="publicLog" class="log-box"></div>
+            <div id="speechTimer" class="speech-timer hidden"></div>
+            <div id="actionBar" class="action-bar"></div>
+            <div class="row speak-row">
+              <input id="speakInput" class="input grow" placeholder="在此发言（文字）…">
+              <button id="speakBtn" class="btn btn-primary">发言</button>
+            </div>
+          </div>
+          <!-- 右：私有信息与控制台 -->
+          <div class="card side-panel">
+            <div id="myRoleCard" class="role-card"></div>
+            <div id="nightActionBox" class="night-action hidden"></div>
+            <div id="evilChatBox" class="evil-chat hidden"></div>
+            <div class="sub-block">
+              <div class="sub-head">私聊说书人 <span class="hint">仅你可见</span></div>
+              <div id="privateLog" class="private-log"></div>
+              <div class="row">
+                <input id="askInput" class="input grow" placeholder="问规则 / 自己的角色 / 新人帮助">
+                <button id="askBtn" class="btn btn-ghost btn-sm">提问</button>
+              </div>
+            </div>
+            <div id="stConsole" class="st-console hidden"></div>
+            <div id="stAiBox" class="st-ai hidden">
+              <div class="sub-head">说书人控制台 AI <span id="aiStatus" class="hint">短期记忆 · 防套话</span></div>
+              <div id="aiLog" class="ai-log"><div class="hint">询问裁定依据、局势平衡、角色作用或夜序处理。AI 只提供建议，不改写魔典。</div></div>
+              <div class="row">
+                <input id="aiInput" class="input grow" placeholder="例如：当前局势是否该扶车？中毒的洗衣妇怎么给信息？">
+                <button id="aiAskBtn" class="btn btn-accent btn-sm">询问 AI</button>
+              </div>
+              <div id="aiMeta" class="hint"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 剧本工坊 ===== -->
+    <section id="tab-script" class="tab-panel">
+      <div class="card">
+        <div class="card-head"><h2>剧本工坊 · 给 AI 一个板子就能直接说书</h2><span class="pill">可扩展</span></div>
+        <p class="hint">剧本是一个 JSON 文件：定义人数配置、角色能力、夜晚顺序与设置调整。保存后即可在「开局与配角」中选用，引擎会按该剧本自动配角、依序主持夜晚与白天。</p>
+        <div class="row">
+          <select id="editScriptSelect" class="input grow"></select>
+          <button id="loadScript" class="btn btn-ghost">载入到编辑器</button>
+          <button id="saveScript" class="btn btn-accent">保存为新剧本</button>
+        </div>
+        <textarea id="scriptEditor" class="script-editor" spellcheck="false"></textarea>
+        <div id="scriptMsg" class="hint"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>角色知识库 · 作用与相互联系</h2><span id="kbCount" class="pill"></span></div>
+        <div class="row wrap">
+          <select id="kbScript" class="input" style="width:180px"><option value="">全部剧本</option></select>
+          <select id="kbFunction" class="input" style="width:160px">
+            <option value="">全部功能定位</option>
+            <option>信息</option><option>保护</option><option>进攻</option><option>扰乱</option>
+            <option>中毒</option><option>醉酒</option><option>公开</option><option>死亡触发</option>
+            <option>设置调整</option><option>胜利条件</option><option>认知覆盖</option><option>疯狂</option>
+          </select>
+          <input id="kbSearch" class="input grow" placeholder="搜索角色名、能力、错误信息格式…">
+        </div>
+        <div id="kbGrid" class="assign-table" style="margin-top:12px"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-card card">
+      <div class="card-head"><h2 id="modalTitle"></h2><button id="modalClose" class="btn btn-ghost btn-sm">关闭</button></div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

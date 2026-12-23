@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>玩家端 · 染·钟楼谜团</title>
+  <link rel="stylesheet" href="dual.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">✦</div>
+      <div><div class="brand-title">玩家端</div><div class="brand-sub" id="topSub">染 · 钟楼谜团</div></div>
+    </div>
+    <div class="topbar-right">
+      <span id="phaseBadge" class="pill gold"></span>
+      <button id="reloadBtn" class="btn btn-ghost btn-sm">刷新</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="joinScreen" class="card">
+      <h2>加入圆桌</h2>
+      <p class="hint">输入说书人给的房间号与你的座位号，或直接打开说书人发来的专属链接。</p>
+      <label class="field-label">房间号</label>
+      <input id="inRoom" class="input" placeholder="G...">
+      <label class="field-label">座位号</label>
+      <input id="inSeat" type="number" min="1" max="20" class="input" placeholder="例如 3">
+      <label class="field-label">姓名（可与说书人名单不同，仅用于显示）</label>
+      <input id="inName" class="input" placeholder="选填">
+      <div class="row"><button id="joinBtn" class="btn btn-accent">进入房间</button></div>
+    </section>
+
+    <section id="gameScreen" class="hidden">
+      <!-- 我的角色：手机始终可见角色与能力 -->
+      <div id="myRole" class="my-role"></div>
+      <div class="player-actions" style="margin:10px 0">
+        <button id="sheetBtn" class="btn btn-accent btn-sm">查看本板全部角色能力</button>
+        <button id="abilityApplyBtn" class="btn btn-ghost btn-sm">申请使用能力（说书人核对）</button>
+      </div>
+
+      <div class="mobile-grid">
+        <div class="card">
+          <div class="card-head"><h2>圆桌 · 按现实位置围坐</h2><span id="aliveCount" class="pill"></span></div>
+          <div id="roundTable" class="round-table"></div>
+          <p class="hint">点其他玩家可直接对他说话、私聊或提名。</p>
+        </div>
+
+        <div id="nightActionBox" class="card hidden"></div>
+
+        <div class="card">
+          <div class="card-head"><h2>公开对话</h2><span class="pill">所有人可见</span></div>
+          <div id="publicLog" class="log-box"></div>
+          <div class="row"><input id="publicInput" class="input grow" placeholder="发言给所有人…"><button id="publicSend" class="btn btn-primary btn-sm">发送</button></div>
+          <div class="row"><span class="hint" style="margin:0">直接对话对象：</span><select id="chatTarget" class="input" style="width:auto;flex:1"></select></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>私聊说书人</h2><span id="reviewBadge" class="pill">AI 先答 · 说书人核对</span></div>
+          <div id="privateLog" class="private-log"></div>
+          <div class="row"><input id="askInput" class="input grow" placeholder="问规则 / 自己的状态 / 能力裁定"><button id="askBtn" class="btn btn-ghost btn-sm">提交</button></div>
+        </div>
+
+        <div id="evilBox" class="card hidden" style="border-color:var(--evil)">
+          <div class="card-head"><h2 style="color:var(--evil)">邪恶阵营密语室</h2><span class="pill evil">仅邪恶队友可见</span></div>
+          <div id="evilMembers" class="hint"></div>
+          <div id="evilLog" class="evil-log"></div>
+          <div class="row"><input id="evilInput" class="input grow" placeholder="仅邪恶队友可见…"><button id="evilSend" class="btn btn-danger btn-sm">发送</button></div>
+        </div>
+
+        <div id="actionBar" class="card hidden"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-card card">
+      <div class="card-head"><h2 id="modalTitle"></h2><button id="modalClose" class="btn btn-ghost btn-sm">关闭</button></div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="shared.js"></script>
+  <script src="player.js"></script>
+</body>
+</html>
