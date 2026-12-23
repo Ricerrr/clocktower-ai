@@ -2,146 +2,196 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>说书人端 · 染·钟楼谜团 AI 说书人</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#14121b">
+  <title>说书人端 · 染·钟楼谜团</title>
   <link rel="stylesheet" href="dual.css">
+  <link rel="stylesheet" href="mobile.css">
 </head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark">✦</div>
-      <div><div class="brand-title">说书人端</div><div class="brand-sub">染 · 钟楼谜团 · 本地圆桌联机</div></div>
+<body class="m-body">
+<div id="notif" class="notif"></div>
+
+<!-- ================= 1. 创建房间：先选板子，再选人数 ================= -->
+<section id="screenLobby" class="m-screen">
+  <header class="m-top">
+    <div class="brand-mark sm">✦</div>
+    <div class="mt-txt"><div class="mt-title">说书人 · 创建房间</div><div class="mt-sub" id="lanInfo">本地局域网</div></div>
+  </header>
+  <div class="m-page active" style="display:block">
+    <div class="m-card">
+      <div class="m-card-head"><h2><span class="m-step">1</span>选择板子</h2><span id="scriptCount" class="pill gold"></span></div>
+      <select id="scriptSelect" class="input"></select>
+      <div id="selectedScriptInfo" class="script-brief"></div>
+      <button id="detectBtn" class="btn btn-ghost btn-sm" style="margin-top:8px">拍照 / 粘贴识别板子</button>
     </div>
-    <div class="topbar-right">
-      <span id="lanInfo" class="pill">局域网连接中…</span>
-      <a class="btn btn-ghost btn-sm" href="/player.html" target="_blank">打开玩家端</a>
-      <a class="btn btn-ghost btn-sm" href="/">旧版综合页</a>
+
+    <div class="m-card">
+      <div class="m-card-head"><h2><span class="m-step">2</span>选择人数</h2><span class="pill">开局前可邀请加入</span></div>
+      <div class="m-stepper">
+        <button id="cntMinus" class="m-step-btn" aria-label="减少人数">−</button>
+        <div class="m-count"><b id="playerCount">9</b><span>人</span></div>
+        <button id="cntPlus" class="m-step-btn" aria-label="增加人数">+</button>
+      </div>
+      <div id="countRange" class="hint" style="text-align:center;margin:4px 0 6px"></div>
+      <label class="field-label">房间名称（可选）</label>
+      <input id="roomName" class="input" placeholder="例如：周五圆桌局">
+      <label class="field-label">回答模式</label>
+      <select id="reviewMode" class="input">
+        <option value="human_review">真人说书人核对（AI 先出草稿）</option>
+        <option value="auto_ai">AI 自动回答</option>
+      </select>
+    </div>
+
+    <button id="createRoomBtn" class="btn btn-accent m-big-btn">创建房间 →</button>
+    <p class="hint" style="text-align:center">创建后把链接 / 二维码发给玩家，玩家自己进房；你可以给每人加备注、排圆桌座号，点「开始游戏」才会分配角色。</p>
+  </div>
+</section>
+
+<!-- ================= 2. 等待房间：邀请 / 备注 / 排座 ================= -->
+<section id="screenWait" class="m-screen hidden">
+  <header class="m-top">
+    <div class="mt-txt"><div class="mt-title" id="waitTitle">等待玩家加入</div><div class="mt-sub" id="waitSub"></div></div>
+    <div class="mt-right">
+      <span id="waitLiveDot" class="live-dot"></span>
+      <button id="waitBack" class="btn btn-ghost btn-sm">退出</button>
+    </div>
+  </header>
+  <div class="m-page active" style="display:block">
+    <div class="m-card">
+      <div class="m-card-head"><h2>邀请玩家进房</h2><span id="waitCount" class="pill gold">0/9</span></div>
+      <div class="qr-box" id="inviteBox"></div>
+    </div>
+
+    <div class="m-card">
+      <div class="m-card-head"><h2>已加入玩家</h2><span class="pill">左列序号 = 圆桌位置</span></div>
+      <div id="waitList"></div>
+      <div id="waitEmpty" class="wl-empty"></div>
+      <div id="waitSeats" class="wait-seats"></div>
+    </div>
+
+    <button id="startGameBtn" class="btn btn-accent m-big-btn">开始游戏 · 分配角色</button>
+    <p class="hint" style="text-align:center">开始后按圆桌座号从 1 号位顺时针开始流程；开局后仍可在魔典里点座位调座。</p>
+  </div>
+</section>
+
+<!-- ================= 3. 房间主界面：私信 / 魔典（圆钮） / 技能 ================= -->
+<section id="screenDesk" class="m-screen hidden">
+  <header class="m-top">
+    <div class="mt-txt"><div class="mt-title" id="deskTitle">房间</div><div class="mt-sub"><span id="phaseBadge"></span> · <span id="roundBadge"></span></div></div>
+    <div class="mt-right">
+      <span id="liveDot" class="live-dot"></span>
+      <button id="backLobby" class="btn btn-ghost btn-sm">退出</button>
     </div>
   </header>
 
-  <main>
-    <!-- 开局大厅 -->
-    <section id="lobby">
-      <div class="card">
-        <div class="card-head"><h2>1. 选择板子（难度由高到低）</h2><span id="scriptCount" class="pill gold">10 个板子</span></div>
-        <div class="row" style="margin-top:0">
-          <select id="scriptSelect" class="input" style="flex:1;min-width:240px;max-width:460px"></select>
-          <button id="detectBtn" class="btn btn-ghost btn-sm">拍照 / 粘贴识别板子</button>
-        </div>
-        <div id="selectedScriptInfo" class="script-brief"></div>
-        <p class="hint">下拉列表按难度从高到低排列，每项标注适合人数与推荐人数；点选后可直接配角开局，也可拍照 / 粘贴板子由 AI 识别生成。</p>
+  <div class="m-app" style="padding-bottom:calc(84px + env(safe-area-inset-bottom))">
+    <!-- 左：私信与待核对 -->
+    <section id="pageChat" class="m-page">
+      <div class="chat-tabs">
+        <button class="chat-tab active" data-ctab="dm">玩家私信<span id="dmPending" class="mini-badge">0</span></button>
+        <button class="chat-tab" data-ctab="approve">待核对<span id="pendingCount" class="mini-badge">0</span></button>
       </div>
-
-      <div class="card">
-        <div class="card-head"><h2>2. 开局设置</h2>
-          <div class="row" style="margin:0"></div>
+      <div id="ctabDm" class="chat-box">
+        <div id="dmThreads" class="dm-threads-m"></div>
+        <div id="dmLog" class="chat-log"><div class="hint">选择一位玩家开始对话</div></div>
+        <div class="chat-composer">
+          <input id="dmInput" class="input" placeholder="以说书人身份回复…">
+          <button id="dmSend" class="btn btn-accent btn-sm">发送</button>
         </div>
-        <div class="row">
-          <div style="width:140px"><label class="field-label">玩家人数</label><input id="playerCount" type="number" class="input" value="9"></div>
-          <div style="width:260px"><label class="field-label">房间名称</label><input id="roomName" class="input" placeholder="例如：周末圆桌局"></div>
-          <div style="width:180px"><label class="field-label">核对模式</label>
-            <select id="reviewMode" class="input"><option value="human_review">真人说书人核对（AI 先答）</option><option value="auto_ai">纯 AI 自动回答</option></select>
-          </div>
+        <div class="row" style="margin:6px 0 0">
+          <button id="dmAiDraft" class="btn btn-ghost btn-sm">AI 建议回复</button>
+          <span class="hint" style="margin:0">AI 只出草稿，你确认后才发送</span>
         </div>
-        <div class="row"><label class="field-label" style="margin:0">玩家名单（按现实围坐顺序填写；「特点」点开勾选，不占列表空间）</label></div>
-        <div id="setupPlayers" class="setup-players"></div>
-        <div class="row">
-          <button id="genNames" class="btn btn-ghost btn-sm">按人数生成</button>
-          <button id="addName" class="btn btn-ghost btn-sm">+ 添加</button>
-          <div class="grow"></div>
-          <button id="previewBtn" class="btn btn-ghost">AI 配角预览</button>
-          <button id="startBtn" class="btn btn-accent">创建对局并生成玩家链接 →</button>
-        </div>
-        <div id="setupReport" class="hint"></div>
+      </div>
+      <div id="ctabApprove" class="chat-box hidden">
+        <div id="approvalList"></div>
       </div>
     </section>
 
-    <!-- 带局控制台 -->
-    <section id="desk" class="hidden">
-      <div class="card">
-        <div class="card-head">
-          <h2 id="deskTitle">圆桌 · 座位按现实位置排序</h2>
-          <div class="row">
-            <span id="liveBadge" class="pill">实时连接中…</span>
-            <span id="phaseBadge" class="pill gold"></span>
-            <button id="showSheetBtn" class="btn btn-ghost btn-sm">查看本板全部角色能力</button>
-            <button id="backLobby" class="btn btn-ghost btn-sm">返回开局大厅</button>
-          </div>
-        </div>
-        <div id="shareArea" class="card" style="background:var(--surface2)"></div>
+    <!-- 中：魔典（圆桌 + 当前流程 + 真实角色表） -->
+    <section id="pageGrim" class="m-page active">
+      <div class="m-card">
+        <div class="m-card-head"><h2>圆桌 · 本局真实身份</h2><span id="aliveBadge" class="pill gold"></span></div>
         <div id="roundTable" class="round-table"></div>
-        <p class="hint">点击圆桌上的座位可调整现实位置（上移 / 下移），或点开玩家链接发给对应手机；座次变化会实时影响共情者、厨师等邻座能力。</p>
-        <div id="actionBar" class="row"></div>
+        <p class="hint" style="margin:4px 0 0">圆桌上只有玩家，说书人不在桌内。点座位可交换座次（会同步影响邻座能力），也可复制该座位专属链接。</p>
       </div>
 
-      <div class="st-grid">
-        <div>
-          <div class="card">
-            <div class="card-head"><h2>玩家私信 · 与玩家对话</h2><span id="dmPending" class="pill gold">待回复 0</span></div>
-            <p class="hint">玩家发给说书人的提问与能力请求会出现在这里。选一个玩家即可查看对话并直接回复，回复会实时出现在对方手机上；也可以先按「AI 建议回复」再修改。</p>
-            <div class="dm-layout">
-              <div id="dmThreads" class="dm-threads"></div>
-              <div class="dm-conv">
-                <div id="dmLog" class="dm-log"><div class="hint">选择左侧玩家开始对话</div></div>
-                <div class="row" style="margin:0 0 6px"><input id="dmInput" class="input grow" placeholder="以说书人身份回复…"><button id="dmSend" class="btn btn-accent btn-sm">发送</button></div>
-                <div class="row" style="margin:0"><button id="dmAiDraft" class="btn btn-ghost btn-sm">AI 建议回复</button><span class="hint" style="margin:0">AI 只给草稿，由你确认后才发送</span></div>
-              </div>
-            </div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>AI 草稿 → 真人核对 → 确认发送</h2><span id="pendingCount" class="pill gold">待核对 0</span></div>
-            <p class="hint">玩家提问或使用能力时，AI 先生成草稿；由你核对、改写后点击「确认发送」才会送达玩家。也可以直接在上方私信里自由回复（会自动结清该玩家的待核对提问）。</p>
-            <div id="approvalList"></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>公开频道</h2><span class="pill">玩家可见</span></div>
-            <div id="publicLog" class="log-box"></div>
-          </div>
-        </div>
-        <div>
-          <div class="card">
-            <div class="card-head"><h2>玩家状态栏（实时）</h2><span class="pill gold">每个角色 · 每名玩家</span></div>
-            <p class="hint">实时显示存活/中毒/醉酒/守护/幽灵票/能力已用，以及开局即预计算、在角色或座次变化时更新的派生字段：左右邻座是否邪恶、邻座邪恶数、距最近邪恶的座位距离。</p>
-            <div id="statusGrid" class="status-grid"></div>
-            <div id="derivedBox" class="derived-box"></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>本场记录</h2><span class="pill">一局一份 · 供 AI 检索</span></div>
-            <p class="hint">公开事件（提名、投票、处决、死亡、公开能力）与私密事件（夜间行动、信息交付）分别标记；玩家只能问到公开部分。</p>
-            <div id="recordBox" class="record-box"></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>夜序与魔典</h2><span id="misinfoBadge" class="pill"></span></div>
-            <div id="nightSteps" class="st-steps"></div>
-            <div id="cardsBox" class="hint"></div>
-            <div id="grimoireBox"></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>说书人控制台 AI</h2><span id="aiMode" class="pill">本地裁定模式</span></div>
-            <div id="aiLog" class="ai-log"><div class="hint">询问裁定依据、局势平衡、角色作用或夜序处理。AI 只给建议，不替你改魔典。</div></div>
-            <div class="row"><input id="aiInput" class="input grow" placeholder="例如：共情者中毒时如何给信息？"><button id="aiAskBtn" class="btn btn-accent btn-sm">询问 AI</button></div>
-            <div id="aiMeta" class="hint"></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>邪恶密语室</h2>
-              <label class="hint" style="margin:0;cursor:pointer"><input type="checkbox" id="evilViewToggle"> 说书人查看内容（默认关闭）</label>
-            </div>
-            <div id="evilMonitor" class="hint">密语室内容默认对说书人不可见，符合官方规则；需要线下核对时可开启上方开关。</div>
-          </div>
-        </div>
+      <div id="timerBar"></div>
+
+      <div class="m-card">
+        <div class="m-card-head"><h2>当前流程</h2><span id="modeBadge" class="pill"></span></div>
+        <div id="actionBar" class="action-bar"></div>
+        <div id="nightInfo"></div>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-head"><h2>魔典表 · 真实角色与状态</h2><span id="misinfoBadge" class="pill"></span></div>
+        <div id="grimoireBox"></div>
       </div>
     </section>
-  </main>
 
-  <div id="modal" class="modal hidden">
-    <div class="modal-card card">
-      <div class="card-head"><h2 id="modalTitle"></h2><button id="modalClose" class="btn btn-ghost btn-sm">关闭</button></div>
-      <div id="modalBody"></div>
-    </div>
+    <!-- 右：技能 / 状态栏 / 本场记录 / AI / 邪恶密语 -->
+    <section id="pageMore" class="m-page">
+      <div class="chat-tabs" id="moreTabs">
+        <button class="chat-tab active" data-mtab="sheet">板子技能</button>
+        <button class="chat-tab" data-mtab="status">状态栏</button>
+        <button class="chat-tab" data-mtab="record">本场记录</button>
+        <button class="chat-tab" data-mtab="ai">AI 裁定</button>
+        <button class="chat-tab evil-tab" data-mtab="evil">邪恶密语</button>
+      </div>
+      <div id="mtabSheet" class="more-sub active"></div>
+      <div id="mtabStatus" class="more-sub">
+        <div class="hint">每个玩家 / 角色的实时状态栏：存活、中毒、醉酒、守护、幽灵票、能力已用，以及预计算的邻座与邪恶距离。</div>
+        <div id="statusGrid" class="status-grid"></div>
+        <div id="derivedBox" class="derived-box"></div>
+      </div>
+      <div id="mtabRecord" class="more-sub">
+        <div class="hint">公开事件（提名、投票、处决、公开能力）与私密事件分开标记；玩家问答只能检索到公开部分。</div>
+        <div id="recordBox" class="record-box" style="max-height:none"></div>
+      </div>
+      <div id="mtabAi" class="more-sub">
+        <div class="hint">AI 每次读取当前实时快照（座位、角色、状态、记录）给出建议，不会改魔典；未配置密钥时走本地规则库。</div>
+        <div id="aiLog" class="ai-log"><div class="hint">例如：共情者中毒时怎么给信息？现在局势哪边优势？</div></div>
+        <div class="chat-composer">
+          <input id="aiInput" class="input" placeholder="问 AI 裁定 / 局势…">
+          <button id="aiAskBtn" class="btn btn-accent btn-sm">询问</button>
+        </div>
+        <div id="aiMeta" class="hint"></div>
+      </div>
+      <div id="mtabEvil" class="more-sub">
+        <label class="evil-toggle"><input type="checkbox" id="evilViewToggle"> 说书人查看密语内容（默认关闭，符合官方规则）</label>
+        <div id="evilMonitor" class="hint"></div>
+      </div>
+    </section>
   </div>
-  <div id="toast" class="toast hidden"></div>
 
-  <script src="shared.js"></script>
-  <script src="st.js"></script>
+  <nav class="m-tabbar">
+    <button class="m-tab" data-page="chat" id="tabChat">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z"/></svg>
+      <span>私信</span><span id="tabChatBadge" class="tab-badge hidden">0</span>
+    </button>
+    <div class="m-center-wrap">
+      <button class="m-center active" data-page="grim" id="centerBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v17H6a2 2 0 0 0-2 2V5z"/><path d="M4 20a2 2 0 0 1 2-2h13"/><path d="M8 7h7M8 10h5"/></svg>
+        <span>魔典</span>
+      </button>
+    </div>
+    <button class="m-tab" data-page="more" id="tabMore">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/><path d="M19 16l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6.6-1.7z"/></svg>
+      <span>技能</span>
+    </button>
+  </nav>
+</section>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-card card">
+    <div class="card-head"><h2 id="modalTitle"></h2><button id="modalClose" class="btn btn-ghost btn-sm">关闭</button></div>
+    <div id="modalBody"></div>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="shared.js"></script>
+<script src="st.js"></script>
 </body>
 </html>

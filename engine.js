@@ -264,6 +264,12 @@ function assignRoles(players, script, options = {}) {
   };
 }
 
+function defaultSettings(settings = {}) {
+  // 默认：每人轮流发言 2 分钟，最后 2 分钟自由发言；之后自动进入提名
+  return { speechSeconds: 120, freeSpeechSeconds: 120, discussionSeconds: 120,
+    reviewMode: 'human_review', stCanViewEvilChat: false, ...settings };
+}
+
 // ---------------- 房间与开局 ----------------
 function createGame({ scriptId, roomName, players, settings = {}, hostName = '说书人' }) {
   const script = getScript(scriptId);
@@ -278,9 +284,11 @@ function createGame({ scriptId, roomName, players, settings = {}, hostName = '�
     createdAt: Date.now(), hostName,
     roundNo: 1,
     phase: 'night', day: 0,
+    waiting: null,
     players: shuffle(roster.map((p, i) => ({
       id: p.id,
       name: p.name || `玩家${i + 1}`,
+      remark: '',
       seat: i + 1,
       profile: p.profile || { level: 'veteran', strengths: [], prefersEvil: false },
       roleId: assign.assignment[p.id],
@@ -293,11 +301,11 @@ function createGame({ scriptId, roomName, players, settings = {}, hostName = '�
     }))).map((p, i) => ({ ...p, seat: i + 1 })),
     assignmentReport: assign.report,
     night: { stepIndex: 0, steps: [], awaiting: null, events: [], killedTonight: [], executedToday: null },
-    dayState: { mode: 'free', speechOrder: [], speechIndex: -1, speechEndsAt: null, speeches: [],
+    dayState: { mode: 'free', speechOrder: [], speechIndex: -1, speechEndsAt: null, freeEndsAt: null, speeches: [],
       nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
       onBlock: null, tieFloor: null },
     messages: { public: [], evil: [], private: {} },
-    settings: { speechSeconds: 90, discussionSeconds: 600, reviewMode: 'human_review', stCanViewEvilChat: false, ...settings },
+    settings: defaultSettings(settings),
     winner: null, winnerReason: '',
     stKey: 'ST' + rand(100000) + '_' + Date.now().toString(36),
     playerTokens: {},
@@ -334,6 +342,110 @@ function createGame({ scriptId, roomName, players, settings = {}, hostName = '�
   return g;
 }
 
+// ---------------- 手机流程：创建房间 → 玩家加入 → 说书人备注/排座 → 开始游戏 ----------------
+function createRoom({ scriptId, roomName, playerCount, settings = {}, hostName = '说书人' }) {
+  const script = getScript(scriptId);
+  const cap = Number(playerCount);
+  if (!Number.isInteger(cap) || cap < script.minPlayers || cap > script.maxPlayers)
+    throw new Error(`人数需为 ${script.minPlayers}-${script.maxPlayers}`);
+  const id = 'G' + Date.now().toString(36) + rand(999).toString(36);
+  const g = {
+    id, roomName: roomName || `${script.name} · ${cap}人局`,
+    scriptId: script.id, script, createdAt: Date.now(), hostName, roundNo: 1,
+    phase: 'waiting', day: 0,
+    waiting: { capacity: cap },
+    players: [],
+    assignmentReport: null,
+    night: { stepIndex: 0, steps: [], awaiting: null, events: [], killedTonight: [], executedToday: null },
+    dayState: { mode: 'free', speechOrder: [], speechIndex: -1, speechEndsAt: null, freeEndsAt: null, speeches: [],
+      nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
+      onBlock: null, tieFloor: null },
+    messages: { public: [], evil: [], private: {} },
+    settings: defaultSettings(settings),
+    winner: null, winnerReason: '',
+    stKey: 'ST' + rand(100000) + '_' + Date.now().toString(36),
+    playerTokens: {}, approvals: [], approvedLog: [],
+    fortuneTellerRedHerring: null, misinfoLedger: {}, storytellerCards: [],
+    record: { entries: [] }, log: []
+  };
+  g.log.push({ at: Date.now(), text: `创建房间：${script.name}，${cap} 人房，等待玩家加入` });
+  games.set(id, g);
+  saveGames();
+  return g;
+}
+function joinRoom(g, { name, token } = {}) {
+  // 已加入过的玩家凭令牌重连
+  if (token) {
+    const found = g.players.find(p => g.playerTokens[p.id] === token);
+    if (found) return { player: found, token, existed: true, seat: found.seat };
+  }
+  if (g.phase !== 'waiting') throw new Error('对局已开始，无法新加入；请向说书人索取你的座位链接');
+  const nm = String(name || '').trim().slice(0, 16);
+  if (!nm) throw new Error('请输入你的名字');
+  const cap = g.waiting?.capacity || g.script.maxPlayers;
+  if (g.players.length >= cap) throw new Error(`房间已满（最多 ${cap} 人）`);
+  // 自动坐进最小的空位，之后说书人可以按现实圆桌重新排序/备注
+  const taken = new Set(g.players.map(p => p.seat));
+  let seat = 1; while (taken.has(seat)) seat++;
+  const id = 'P' + Date.now().toString(36) + rand(99).toString(36);
+  const tk = 'T' + rand(1e9).toString(36) + '_' + Date.now().toString(36).slice(-4);
+  const p = {
+    id, name: nm, remark: '', seat,
+    profile: { level: 'veteran', strengths: [], prefersEvil: false },
+    roleId: null, displayedRoleId: null, alive: true, poisoned: false, drunk: false, protected: false,
+    ghostVote: true, abilityUsed: false, masterId: null, demonRedeemed: false, statuses: [], derived: null
+  };
+  g.players.push(p);
+  g.playerTokens[id] = tk;
+  g.log.push({ at: Date.now(), text: `${nm} 加入了房间（${seat} 号位）` });
+  saveGames();
+  return { player: p, token: tk, existed: false, seat };
+}
+function updatePlayerMeta(g, playerId, patch = {}) {
+  if (g.phase !== 'waiting') throw new Error('仅在等待开局前可调整备注与座位');
+  const p = g.players.find(x => x.id === playerId);
+  if (!p) throw new Error('玩家不存在');
+  if (patch.remark !== undefined) p.remark = String(patch.remark || '').trim().slice(0, 16);
+  if (patch.profile && typeof patch.profile === 'object') {
+    p.profile = { ...p.profile, ...patch.profile };
+  }
+  if (patch.seat !== undefined) {
+    const cap = g.waiting?.capacity || g.script.maxPlayers;
+    const seat = Number(patch.seat);
+    if (!Number.isInteger(seat) || seat < 1 || seat > cap) throw new Error(`座位号需在 1-${cap} 之间`);
+    const other = g.players.find(x => x.id !== p.id && x.seat === seat);
+    if (other) other.seat = p.seat; // 目标座位已有人 → 两人互换
+    p.seat = seat;
+  }
+  saveGames();
+  return p;
+}
+function removeWaitingPlayer(g, playerId) {
+  if (g.phase !== 'waiting') throw new Error('对局已开始，不能移除玩家');
+  const i = g.players.findIndex(x => x.id === playerId);
+  if (i < 0) throw new Error('玩家不存在');
+  const [p] = g.players.splice(i, 1);
+  delete g.playerTokens[p.id];
+  g.log.push({ at: Date.now(), text: `${p.name} 离开了房间` });
+  saveGames();
+  return p;
+}
+function startGame(g) {
+  if (g.phase !== 'waiting') throw new Error('房间已开局或已结束');
+  const n = g.players.length;
+  if (n < g.script.minPlayers || n > g.script.maxPlayers)
+    throw new Error(`需要 ${g.script.minPlayers}-${g.script.maxPlayers} 名玩家才能开始（当前 ${n} 人）`);
+  // 按当前座位顺序归一化为 1..n，保留玩家、令牌与备注
+  g.players.slice().sort((a, b) => a.seat - b.seat).forEach((p, i) => { p.seat = i + 1; p.remark = p.remark || ''; });
+  g.waiting = null;
+  resetRoundRuntime(g, `开局：${g.script.name}，${n}人，配角完成`);
+  dealRound(g);
+  pushPublic(g, `【${g.script.name} · ${n}人局】夜幕降临，请所有人闭眼。说书人开始依序主持首夜。`, 'system');
+  beginNight(g, true);
+  saveGames();
+  return g;
+}
+
 function beginNight(g, isFirst = false) {
   g.phase = 'night';
   g.day = isFirst ? 1 : g.day + 1;
@@ -347,7 +459,7 @@ function beginNight(g, isFirst = false) {
   for (const p of g.players) removeStatus(g, p, 'poisoned');
   // 夜晚开始前重新预计算派生字段（死亡导致邻座/距离变化）
   recomputeDerived(g);
-  g.dayState = { mode: 'free', speechOrder: [], speechIndex: -1, speechEndsAt: null, speeches: [],
+  g.dayState = { mode: 'free', speechOrder: [], speechIndex: -1, speechEndsAt: null, freeEndsAt: null, speeches: [],
     nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
     onBlock: null, tieFloor: null };
   record(g, 'night_start', { text: `第 ${g.day} 夜开始` });
@@ -666,6 +778,11 @@ function getAiSnapshot(g, playerId, isST) {
     aliveCount: players.filter(p => p.alive).length, total: players.length,
     builtAt: Date.now()
   };
+  if (g.phase === 'waiting') {
+    return { ...base, view: isST ? 'storyteller' : 'player', waiting: true,
+      seats: players.map(x => ({ seat: x.seat, name: x.name, remark: isST ? (x.remark || '') : undefined })),
+      capacity: g.waiting?.capacity || null };
+  }
   if (isST) {
     return {
       ...base, view: 'storyteller',
@@ -726,7 +843,7 @@ function resetRoundRuntime(g, label) {
   g.log = [];
   g.record = { entries: [] };
   g.night = { stepIndex: 0, steps: [], awaiting: null, events: [], killedTonight: [], executedToday: null };
-  g.dayState = { mode: 'free', speechOrder: [], speechIndex: -1, speechEndsAt: null, speeches: [],
+  g.dayState = { mode: 'free', speechOrder: [], speechIndex: -1, speechEndsAt: null, freeEndsAt: null, speeches: [],
     nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
     onBlock: null, tieFloor: null };
   g.messages = { public: [], evil: [], private: {} };
@@ -1114,7 +1231,7 @@ function finishNight(g) {
   }
   g.phase = 'day';
   g.dayState = { mode: 'free', speechOrder: g.players.filter(p => p.alive).sort((a, b) => a.seat - b.seat).map(p => p.id),
-    speechIndex: -1, speechEndsAt: null, speeches: [], nominations: [], currentNomination: null,
+    speechIndex: -1, speechEndsAt: null, freeEndsAt: null, speeches: [], nominations: [], currentNomination: null,
     executed: null, usedSlayer: false, publicActions: [], onBlock: null, tieFloor: null };
   record(g, 'death', { text: dead.length ? `昨夜死亡：${dead.map(p => p.name + '(' + p.seat + '号)').join('、')}` : '平安夜，无人死亡', secret: false });
   recomputeDerived(g);
@@ -1129,25 +1246,34 @@ function finishNight(g) {
 function startSpeechPhase(g) {
   if (g.phase !== 'day') throw new Error('只有白天可以进行轮流发言');
   g.dayState.mode = 'speech';
-  // 死亡玩家仍可发言：按当前圆桌座次给所有人一轮发言机会
+  // 轮流发言：从 1 号位开始，按座号顺时针依次发言（死亡玩家仍可发言）
   g.dayState.speechOrder = g.players.slice().sort((a, b) => a.seat - b.seat).map(p => p.id);
   g.dayState.speechIndex = 0;
   g.dayState.speeches = [];
+  g.dayState.freeEndsAt = null;
+  broadcastStatus(g, `【轮流发言】按照座号从 1 号位开始顺时针进行，每人限时 ${fmtMinutes(g.settings.speechSeconds || 120)}。`, 'speech');
   nextSpeech(g);
 }
-function nextSpeech(g) {
+function fmtMinutes(sec) { const m = Math.round(sec / 6) / 10; return `${m} 分钟`; }
+function nextSpeech(g, now = Date.now()) {
   const order = g.dayState.speechOrder;
   if (g.dayState.speechIndex < 0) g.dayState.speechIndex = 0;
+  const sec = g.settings.speechSeconds || 120;
   if (g.dayState.speechIndex >= order.length) {
+    // 轮流发言结束 → 最后 2 分钟自由发言，时间到后自动进入提名阶段
+    const freeSec = g.settings.freeSpeechSeconds || 120;
     g.dayState.mode = 'free';
     g.dayState.speechEndsAt = null;
-    broadcastStatus(g, '【轮流发言结束】现在进入自由发言与提名阶段。', 'system');
+    g.dayState.freeEndsAt = now + freeSec * 1000;
+    broadcastStatus(g, `【自由发言】轮流发言结束，现在进入 ${fmtMinutes(freeSec)}自由发言，时间到后自动进入提名阶段。`, 'system');
+    record(g, 'speech_end', { text: `轮流发言结束，进入 ${fmtMinutes(freeSec)}自由发言`, secret: false });
     return;
   }
   const cur = g.players.find(p => p.id === order[g.dayState.speechIndex]);
-  if (!cur) { g.dayState.speechIndex++; return nextSpeech(g); }
-  g.dayState.speechEndsAt = Date.now() + g.settings.speechSeconds * 1000;
-  broadcastStatus(g, `【轮流发言】现在由 ${cur.name}(${cur.seat}号${cur.alive ? '' : '·已死亡'}）发言，限时 ${g.settings.speechSeconds} 秒。`, 'speech');
+  if (!cur) { g.dayState.speechIndex++; return nextSpeech(g, now); }
+  g.dayState.freeEndsAt = null;
+  g.dayState.speechEndsAt = now + sec * 1000;
+  broadcastStatus(g, `【轮流发言】现在由 ${cur.name}(${cur.seat}号${cur.alive ? '' : '·已死亡'}）发言，限时 ${fmtMinutes(sec)}。`, 'speech');
 }
 function finishSpeech(g, playerId) {
   const curId = g.dayState.speechOrder[g.dayState.speechIndex];
@@ -1162,8 +1288,28 @@ function speak(g, playerId, text) {
   pushPublic(g, text.trim(), 'speech', { playerId, name: p.name, seat: p.seat, alive: p.alive });
 }
 function startNominationPhase(g) {
+  if (g.phase !== 'day') throw new Error('只有白天可以进入提名阶段');
   g.dayState.mode = 'nomination';
+  g.dayState.speechEndsAt = null;
+  g.dayState.freeEndsAt = null;
   broadcastStatus(g, '【提名阶段】每人每天可提名一次、被提名一次。可提名自己或已死亡玩家。', 'system');
+}
+// 白天计时器：轮流发言超时自动换人；最后自由发言超时自动进入提名。说书人/玩家/后台推送都会调用，幂等。
+function tickGame(g, now = Date.now()) {
+  if (!g || g.phase !== 'day') return false;
+  const ds = g.dayState;
+  if (ds.mode === 'speech' && ds.speechEndsAt && now >= ds.speechEndsAt) {
+    g.dayState.speechIndex++;
+    nextSpeech(g, now);
+    saveGames();
+    return true;
+  }
+  if (ds.mode === 'free' && ds.freeEndsAt && now >= ds.freeEndsAt) {
+    startNominationPhase(g);
+    saveGames();
+    return true;
+  }
+  return false;
 }
 function nominate(g, nominatorId, nomineeId, reason = '') {
   if (g.phase !== 'day') throw new Error('只有白天可以发起提名');
@@ -1495,6 +1641,29 @@ function typeLabel(t) { return { townsfolk: '村民', outsider: '外来者', min
 function getPlayerView(g, playerId) {
   const p = g.players.find(x => x.id === playerId);
   if (!p) throw new Error('无效玩家身份');
+  tickGame(g);
+  if (g.phase === 'waiting') {
+    // 开局前（等待房间）：只暴露房间/座位/玩家名字与板子信息，没有任何角色信息
+    const players = g.players.slice().sort((a, b) => a.seat - b.seat);
+    const n = players.length;
+    return {
+      id: g.id, roomName: g.roomName, round: 1,
+      script: { id: g.script.id, name: g.script.name, description: g.script.description, minPlayers: g.script.minPlayers, maxPlayers: g.script.maxPlayers },
+      phase: 'waiting', day: 0, settings: g.settings, winner: null, winnerReason: '',
+      waiting: { capacity: g.waiting?.capacity || g.script.maxPlayers, joined: n,
+        minPlayers: g.script.minPlayers, maxPlayers: g.script.maxPlayers,
+        canStart: n >= g.script.minPlayers && n <= g.script.maxPlayers },
+      me: { id: p.id, name: p.name, seat: p.seat, alive: true, ghostVote: true, role: null,
+        status: { abilityUsed: false, masterId: null, isEvil: false }, statusList: [], localSkill: null, publicAbility: null },
+      players: players.map(x => ({ id: x.id, name: x.name, seat: x.seat, alive: true, ghostVote: true, speaking: false })),
+      publicMessages: g.messages.public, privateMessages: [], storyMessages: [], whispers: [], pendingAsk: false,
+      reviewMode: g.settings.reviewMode,
+      night: { awaiting: null, stepLabel: '' },
+      dayState: { mode: 'free', speechIndex: -1, speechEndsAt: null, freeEndsAt: null, currentSpeakerId: null,
+        nominations: [], currentNomination: null, onBlock: null, tieFloor: null, executed: null, publicActions: [] },
+      evilChat: null, evilMembers: null
+    };
+  }
   const shown = p.drunk && p.displayedRoleId ? g.script.characters[p.displayedRoleId] : charOf(g, p);
   const privAll = g.messages.private[playerId] || [];
   const view = {
@@ -1531,7 +1700,11 @@ function getPlayerView(g, playerId) {
     dayState: {
       mode: g.dayState.mode, speechIndex: g.dayState.speechIndex,
       speechEndsAt: g.dayState.speechEndsAt,
+      freeEndsAt: g.dayState.freeEndsAt ?? null,
+      speechSeconds: g.settings.speechSeconds || 120,
+      freeSpeechSeconds: g.settings.freeSpeechSeconds || 120,
       currentSpeakerId: g.dayState.speechOrder[g.dayState.speechIndex] || null,
+      currentSpeakerSeat: (g.players.find(p => p.id === (g.dayState.speechOrder[g.dayState.speechIndex] || null)) || {}).seat ?? null,
       nominations: g.dayState.nominations.map(n => ({ nominatorId: n.nominatorId, nomineeId: n.nomineeId, yea: n.yea, passed: n.passed, onBlock: !!n.onBlock })),
       currentNomination: g.dayState.currentNomination && !g.dayState.currentNomination.settled
         ? { nominatorId: g.dayState.currentNomination.nominatorId, nomineeId: g.dayState.currentNomination.nomineeId,
@@ -1549,12 +1722,35 @@ function getPlayerView(g, playerId) {
   return view;
 }
 function getStorytellerView(g) {
+  tickGame(g);
+  if (g.phase === 'waiting') {
+    const players = g.players.slice().sort((a, b) => a.seat - b.seat);
+    const n = players.length;
+    return {
+      id: g.id, roomName: g.roomName, round: 1, script: g.script, phase: 'waiting', day: 0,
+      winner: null, winnerReason: '', stKey: g.stKey,
+      waiting: { capacity: g.waiting?.capacity || g.script.maxPlayers, joined: n,
+        minPlayers: g.script.minPlayers, maxPlayers: g.script.maxPlayers,
+        canStart: n >= g.script.minPlayers && n <= g.script.maxPlayers },
+      grimoire: players.map(p => ({
+        id: p.id, name: p.name, remark: p.remark || '', seat: p.seat, profile: p.profile,
+        roleId: null, roleName: '', alignment: '', type: '', displayedRoleId: null, displayedRoleName: '',
+        alive: true, poisoned: false, drunk: false, protected: false, abilityUsed: false,
+        ghostVote: true, masterId: null, statuses: [], statusCheck: null, derived: null
+      })),
+      playerTokens: g.playerTokens || {}, approvals: [], approvedLog: [], assignmentReport: null,
+      evilChatOpen: false, evilChatVisible: null, publicMessages: g.messages.public,
+      record: { entries: [], total: 0 }, night: { stepIndex: 0, steps: [], awaiting: null, events: [] },
+      dayState: g.dayState, privateThreads: [], storytellerCards: [], misinfoCount: 0,
+      derived: g.derived || null, settings: g.settings, log: g.log || []
+    };
+  }
   return {
     id: g.id, roomName: g.roomName, round: g.roundNo || 1, script: g.script, phase: g.phase, day: g.day,
     winner: g.winner, winnerReason: g.winnerReason, stKey: g.stKey,
     assignmentReport: g.assignmentReport, evilChatOpen: !!g.evilChatOpen,
     grimoire: g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({
-      id: p.id, name: p.name, seat: p.seat, profile: p.profile,
+      id: p.id, name: p.name, remark: p.remark || '', seat: p.seat, profile: p.profile,
       roleId: p.roleId, roleName: charOf(g, p).name, alignment: charOf(g, p).alignment, type: charOf(g, p).type,
       displayedRoleId: p.displayedRoleId, displayedRoleName: p.displayedRoleId ? (g.script.characters[p.displayedRoleId]?.name || '') : '',
       alive: p.alive, poisoned: p.poisoned, drunk: p.drunk,
@@ -1577,7 +1773,7 @@ function getStorytellerView(g) {
     playerTokens: g.playerTokens || {},
     // 说书人私信面板：只包含玩家与说书人之间的对话，不暴露玩家之间的悄悄话
     privateThreads: g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({
-      playerId: p.id, name: p.name, seat: p.seat, alive: p.alive,
+      playerId: p.id, name: p.name, remark: p.remark || '', seat: p.seat, alive: p.alive,
       pending: (g.approvals || []).some(a => a.playerId === p.id && a.status === 'pending'),
       messages: (g.messages.private[p.id] || []).filter(m => ['ask', 'answer', 'storyteller', 'system', 'info'].includes(m.kind))
     })),
@@ -1713,12 +1909,14 @@ function stateSig(g) {
     p: g.phase, d: g.day, w: g.winner || '', r: g.roundNo || 1,
     m: [g.messages.public.length, g.messages.evil.length,
       Object.keys(g.messages.private).sort().map(k => k + ':' + g.messages.private[k].length).join(',')],
-    pl: g.players.map(p => [p.id, p.seat, p.alive, p.poisoned, p.drunk, p.protected, p.ghostVote, p.abilityUsed, p.roleId, p.masterId || '', (p.statuses || []).length].join('/')).join('|'),
+    pl: g.players.map(p => [p.id, p.name, p.remark || '', p.seat, p.alive, p.poisoned, p.drunk, p.protected, p.ghostVote, p.abilityUsed, p.roleId || '', p.masterId || '', (p.statuses || []).length].join('/')).join('|'),
+    wt: g.phase === 'waiting' ? (g.waiting?.capacity || '') : '',
     n: [g.night.stepIndex, g.night.steps.length, g.night.awaiting ? g.night.awaiting.playerId + ':' + g.night.awaiting.step : '', g.night.events.length].join('|'),
     ds: [g.dayState.mode, g.dayState.speechIndex, g.dayState.speechOrder.length, g.dayState.nominations.length,
       g.dayState.currentNomination ? JSON.stringify(g.dayState.currentNomination.votes) + (g.dayState.currentNomination.settled ? 'S' : '') : '',
       g.dayState.onBlock ? g.dayState.onBlock.nomineeId + ':' + g.dayState.onBlock.votes : '',
-      g.dayState.tieFloor ?? '', g.dayState.executed?.id || '', g.dayState.publicActions.length].join('|'),
+      g.dayState.tieFloor ?? '', g.dayState.executed?.id || '', g.dayState.publicActions.length,
+      g.dayState.speechEndsAt || '', g.dayState.freeEndsAt || ''].join('|'),
     a: (g.approvals || []).map(a => a.status).join(','), ap: (g.approvedLog || []).length,
     rec: g.record?.entries?.length || 0, sc: g.storytellerCards?.length || 0,
     ev: g.evilChatOpen ? 1 : 0, ste: g.settings?.stCanViewEvilChat ? 1 : 0
@@ -1726,8 +1924,9 @@ function stateSig(g) {
 }
 
 module.exports = {
-  listScripts, getScript, saveScript, validateScript,
-  assignRoles, createGame, getGame, getPlayerView, getStorytellerView, beginNight,
+  listScripts, getScript, saveScript, validateScript, defaultSettings,
+  assignRoles, createGame, createRoom, joinRoom, updatePlayerMeta, removeWaitingPlayer, startGame,
+  getGame, getPlayerView, getStorytellerView, beginNight, tickGame,
   executeNightStep, submitNightAction, finishNight,
   startSpeechPhase, finishSpeech, speak, startNominationPhase, nominate, castVote, settleVote,
   executeNominee, finishNominations, endDay, usePublicAbility, askStoryteller, pushEvil, pushPublic, pushPrivate, persist,

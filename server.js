@@ -83,6 +83,38 @@ app.post('/api/games', wrap((req, res) => {
   });
 }));
 
+// 手机流程：创建等待房间（选板子 → 选人数）→ 玩家凭通用链接自行加入 → 说书人备注/排座 → 开始
+app.post('/api/rooms', wrap((req, res) => {
+  const g = E.createRoom(req.body || {});
+  ok(res, { gameId: g.id, stKey: g.stKey, view: E.getStorytellerView(g) });
+}));
+app.post('/api/games/:id/join', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  const r = E.joinRoom(g, { name: req.body.name, token: req.body.token });
+  ok(res, {
+    playerId: r.player.id, seat: r.player.seat, name: r.player.name, token: r.token, existed: r.existed,
+    view: E.getPlayerView(g, r.player.id)
+  });
+}));
+app.post('/api/games/:id/lobby/player', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.body.stKey);
+  E.updatePlayerMeta(g, req.body.playerId, { remark: req.body.remark, seat: req.body.seat, profile: req.body.profile });
+  ok(res, { view: E.getStorytellerView(g) });
+}));
+app.post('/api/games/:id/lobby/remove', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.body.stKey);
+  E.removeWaitingPlayer(g, req.body.playerId);
+  ok(res, { view: E.getStorytellerView(g) });
+}));
+app.post('/api/games/:id/start', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.body.stKey);
+  E.startGame(g);
+  ok(res, { view: E.getStorytellerView(g) });
+}));
+
 app.get('/api/games/:id/resolve', wrap((req, res) => {
   const g = requireGame(req.params.id);
   let p = null;
@@ -426,7 +458,7 @@ const pushTimer = setInterval(() => {
     const g = E.getGame(gid);
     if (!g) continue;
     let sig;
-    try { sig = E.stateSig(g); } catch (e) { continue; }
+    try { E.tickGame(g); sig = E.stateSig(g); } catch (e) { continue; }
     if (streamSigs.get(gid) === sig) continue;
     streamSigs.set(gid, sig);
     for (const c of set) {

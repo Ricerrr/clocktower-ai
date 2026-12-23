@@ -9,12 +9,32 @@ function closeModal() { $('modal').classList.add('hidden'); }
 function typeLabel(t) { return { townsfolk: '镇民', outsider: '外来者', minion: '爪牙', demon: '恶魔' }[t] || t; }
 function phaseLabel(v) {
   if (!v) return '未开局';
+  if (v.phase === 'waiting') return `等待加入 ${v.waiting?.joined ?? 0}/${v.waiting?.capacity ?? '?'}`;
   if (v.phase === 'ended') return '对局结束';
   if (v.phase === 'night') {
     const step = v.night?.stepLabel || v.night?.steps?.[v.night?.stepIndex]?.label || (v.night?.stepIndex >= (v.night?.steps?.length || 0) ? '等待进入黎明' : '准备中');
     return `第 ${v.day} 夜 · ${step}`;
   }
-  return `第 ${v.day} 天 · ${({ free: '自由交流', speech: '轮流发言', nomination: '提名投票' })[v.dayState?.mode] || '白天'}`;
+  const ds = v.dayState || {};
+  const mode = ds.mode === 'speech' ? '轮流发言' : ds.mode === 'nomination' ? '提名投票' : (ds.freeEndsAt ? '自由发言' : '自由交流');
+  return `第 ${v.day} 天 · ${mode}`;
+}
+
+// 顶部通知栏：有信息时从上方滑入（天亮了、私信、轮到你发言、投票…）
+let __notifTimer = null;
+function notify(title, body, kind = '') {
+  const bar = document.getElementById('notif');
+  if (!bar) { toast([title, body].filter(Boolean).join(' · ')); return; }
+  clearTimeout(__notifTimer);
+  bar.innerHTML = `<span class="notif-ico"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8a6 6 0 10-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg></span>
+    <span class="notif-text"><span class="notif-title">${esc(title || '')}</span>${body ? `<span class="notif-body">${esc(body)}</span>` : ''}</span>`;
+  bar.className = 'notif show ' + (kind || '');
+  clearTimeout(notify._t);
+  notify._t = setTimeout(() => { bar.classList.remove('show'); }, 4200);
+}
+function fmtCountdown(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 async function api(path, method = 'GET', body) {
@@ -37,20 +57,28 @@ function qrImg(url) {
 }
 
 // 圆桌座位：按现实围坐顺序环形排布，绝不使用 list 形式
+// opts.selfId：玩家端传入自己，把自己放在最下方（6 点钟方向），其余玩家保持顺时针真实相对顺序
+// 说书人端不在圆桌里：不传 selfId，1 号位固定在最上方
 function roundTable(players, opts = {}) {
-  const n = players.length || 1;
+  const list = players.slice().sort((a, b) => a.seat - b.seat);
+  const n = list.length || 1;
   const radius = opts.radius || 38; // 百分比半径
   const center = 50;
   const size = opts.size || 64;
   const selected = opts.selected || '';
-  const html = players.slice().sort((a, b) => a.seat - b.seat).map((p, i) => {
-    const angle = (-90 + i * 360 / n) * Math.PI / 180;
+  const selfIdx = opts.selfId ? list.findIndex(p => p.id === opts.selfId) : -1;
+  const html = list.map((p, i) => {
+    const deg = selfIdx >= 0 ? 90 + (i - selfIdx) * 360 / n : (-90 + i * 360 / n);
+    const angle = deg * Math.PI / 180;
     const x = center + radius * Math.cos(angle);
     const y = center + radius * Math.sin(angle);
+    const isSelf = selfIdx >= 0 && i === selfIdx;
     const cls = ['round-seat', p.alive === false ? 'dead' : '', selected === p.id ? 'selected' : '',
-      opts.speakerId === p.id ? 'speaking' : '', p.alignment === 'evil' && opts.showAlignment ? 'evil' : ''].filter(Boolean).join(' ');
-    const sub = opts.showRole ? (p.roleName || '') : (p.alive === false ? '死亡' : `座 ${p.seat}`);
-    return `<button class="${cls}" data-seat-id="${esc(p.id)}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%;width:${size}px;height:${size}px" title="${esc(p.name)}">
+      opts.speakerId === p.id ? 'speaking' : '', isSelf ? 'self' : '',
+      p.alignment === 'evil' && opts.showAlignment ? 'evil' : ''].filter(Boolean).join(' ');
+    const sub = opts.showRole ? (p.roleName || '') : (p.alive === false ? '死亡' : (isSelf ? '你' : `座 ${p.seat}`));
+    const title = [p.name, p.remark ? `备注：${p.remark}` : ''].filter(Boolean).join(' · ');
+    return `<button class="${cls}" data-seat-id="${esc(p.id)}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%;width:${size}px;height:${size}px" title="${esc(title)}">
       <span class="rs-num">${p.seat}</span>
       <span class="rs-name">${esc(p.name)}</span>
       <span class="rs-sub">${esc(sub)}</span>

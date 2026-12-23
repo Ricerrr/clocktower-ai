@@ -1,0 +1,225 @@
+/* 手机端布局：说书人端与玩家端都以手机竖屏为主（桌面居中模拟手机宽度） */
+html{height:100%}
+body.m-body{max-width:520px;margin:0 auto;min-height:100dvh;position:relative;overflow-x:hidden;
+  font-size:14px;-webkit-text-size-adjust:100%;padding-bottom:env(safe-area-inset-bottom)}
+body.m-body .input,body.m-body select,body.m-body textarea{font-size:15px;padding:9px 11px}
+body.m-body .btn{min-height:36px}
+.hidden{display:none!important}
+
+/* 顶部栏 */
+.m-top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:9px;padding:10px 12px;
+  padding-top:calc(10px + env(safe-area-inset-top));background:rgba(24,21,33,.96);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--border)}
+.m-top .mt-txt{min-width:0;flex:1}
+.m-top .mt-title{font-family:Georgia,"Songti SC",serif;color:var(--gold);font-size:15px;font-weight:600;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m-top .mt-sub{font-size:11px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m-top .mt-right{margin-left:auto;display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.brand-mark.sm{width:30px;height:30px;font-size:15px}
+.live-dot{width:8px;height:8px;border-radius:50%;background:var(--evil);flex:none}
+.live-dot.on{background:var(--good);box-shadow:0 0 0 3px rgba(90,163,232,.22)}
+
+/* 通知栏 */
+.notif{position:fixed;top:0;left:50%;transform:translate(-50%,-140%);width:min(100%,520px);z-index:80;
+  display:flex;gap:9px;align-items:flex-start;padding:12px 14px;padding-top:calc(12px + env(safe-area-inset-top));
+  background:linear-gradient(180deg,#2f283e,#241f30);border-bottom:1px solid var(--gold);
+  box-shadow:0 12px 30px rgba(0,0,0,.55);transition:transform .3s cubic-bezier(.2,.9,.3,1.1);pointer-events:none}
+.notif.show{transform:translate(-50%,0)}
+.notif.evil{border-bottom-color:var(--evil)}
+.notif.good{border-bottom-color:var(--good)}
+.notif-ico{color:var(--gold);flex:none;margin-top:1px;display:flex}
+.notif.evil .notif-ico,.notif.evil .notif-title{color:var(--evil)}
+.notif.good .notif-ico,.notif.good .notif-title{color:var(--good)}
+.notif-text{display:flex;flex-direction:column;min-width:0}
+.notif-title{font-size:13px;font-weight:700;color:var(--gold)}
+.notif-body{font-size:12px;color:var(--text);line-height:1.45;word-break:break-word;margin-top:1px}
+
+/* 页面与底部导航（微信式三键：左功能 / 中间圆形主键 / 右板子） */
+.m-screen{min-height:100dvh}
+.m-page{display:none;padding:10px 10px 26px}
+.m-page.active{display:block}
+.m-tabbar{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,520px);z-index:40;
+  height:calc(64px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);
+  background:rgba(23,20,31,.98);backdrop-filter:blur(12px);border-top:1px solid var(--border);
+  display:grid;grid-template-columns:1fr 1.2fr 1fr;align-items:center}
+.m-tab{background:none;border:none;color:var(--muted);display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:2px;font-size:11px;height:100%;cursor:pointer;position:relative;padding:4px 0}
+.m-tab.active{color:var(--gold)}
+.m-tab svg{width:22px;height:22px}
+.tab-badge{position:absolute;top:7px;left:calc(50% + 7px);min-width:16px;height:16px;border-radius:999px;
+  background:var(--evil);color:#fff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.m-center-wrap{display:flex;justify-content:center;align-items:center;height:100%}
+.m-center{width:60px;height:60px;border-radius:50%;border:2px solid var(--gold);
+  background:radial-gradient(circle at 35% 30%,#3d344e,#221c2e 72%);color:var(--gold);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;font-size:10px;font-weight:700;
+  cursor:pointer;margin-top:-22px;box-shadow:0 0 0 5px var(--bg),0 8px 20px rgba(0,0,0,.55);
+  font-family:Georgia,"Songti SC",serif;letter-spacing:1px}
+.m-center svg{width:22px;height:22px;margin-bottom:1px}
+.m-center.active{background:radial-gradient(circle at 35% 30%,#f2d9a0,#c8a15a 75%);color:#1d1509;border-color:#f2d9a0}
+
+/* 通用卡片与步骤 */
+.m-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:12px;margin-bottom:11px}
+.m-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.m-card-head h2{font-size:15px;display:flex;align-items:center}
+.m-step{display:inline-flex;width:20px;height:20px;border-radius:50%;background:var(--gold);color:#1d1509;
+  font-size:11px;font-weight:700;align-items:center;justify-content:center;margin-right:6px;font-family:-apple-system,sans-serif}
+.m-big-btn{width:100%;min-height:46px;font-size:15px;font-weight:600;border-radius:12px;margin:4px 0 8px}
+.m-big-btn:disabled{opacity:.45}
+.mini-badge{display:inline-flex;min-width:15px;height:15px;border-radius:999px;background:var(--evil);color:#fff;
+  font-size:9px;font-weight:700;align-items:center;justify-content:center;padding:0 4px;margin-left:3px;vertical-align:middle}
+
+/* 开局大厅：人数步进器 */
+.m-stepper{display:flex;align-items:center;justify-content:center;gap:18px;margin:8px 0 4px}
+.m-step-btn{width:46px;height:46px;border-radius:50%;border:1px solid var(--gold);background:var(--surface2);
+  color:var(--gold);font-size:22px;line-height:1;cursor:pointer}
+.m-step-btn:active{background:rgba(217,177,106,.18)}
+.m-count{display:flex;align-items:baseline;gap:4px;min-width:86px;justify-content:center}
+.m-count b{font-family:Georgia,"Songti SC",serif;font-size:40px;color:var(--gold);line-height:1}
+.m-count span{font-size:12px;color:var(--muted)}
+
+/* 等待房间 */
+.qr-box{gap:12px;align-items:center}
+.invite-qr .qr{width:122px;height:122px}
+.invite-info{min-width:190px;flex:1}
+.invite-code{font-size:13px;color:var(--muted)}
+.invite-code b{color:var(--gold);font-size:19px;font-family:Georgia,serif;letter-spacing:1px}
+.wl-row{display:grid;grid-template-columns:64px 1fr 30px;gap:8px;align-items:center;background:var(--surface2);
+  border:1px solid var(--border);border-radius:11px;padding:8px;margin-bottom:7px}
+.wl-seat{padding:6px 2px!important;font-size:13px!important;text-align:center;border-color:var(--gold)!important;color:var(--gold)}
+.wl-mid{min-width:0}
+.wl-name{font-size:13px;font-weight:600;display:flex;align-items:center;gap:5px;margin-bottom:4px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wl-remark{padding:5px 8px!important;font-size:12px!important;background:var(--surface)!important}
+.wl-del{width:28px;height:28px;border-radius:50%;border:1px solid var(--border);background:transparent;color:var(--muted);font-size:16px;line-height:1;cursor:pointer}
+.wl-empty{text-align:center;color:var(--muted);font-size:12px;padding:10px 0}
+.wait-seats{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.wait-seat-tag{font-size:11px;padding:2px 8px;border-radius:999px;border:1px dashed var(--border);color:var(--muted)}
+
+/* 圆桌（手机尺寸） */
+.round-table{max-width:100%;min-height:330px}
+.m-body .round-seat{width:52px!important;height:52px!important;padding:1px}
+.m-body .rs-num{font-size:9px}
+.m-body .rs-name{font-size:10px;max-width:44px}
+.m-body .rs-sub{font-size:8px;max-width:44px}
+.round-seat.self{border-color:var(--gold);box-shadow:0 0 0 3px rgba(217,177,106,.3);background:rgba(217,177,106,.12)}
+.round-seat.speaking{z-index:4}
+.round-ring{width:64%;height:64%}
+.round-center{font-size:12px;letter-spacing:1px}
+
+/* 计时条 */
+.timer-bar{display:flex;align-items:center;gap:10px;background:var(--surface2);border:1px solid var(--gold);
+  border-radius:12px;padding:9px 11px;margin:4px 0 10px}
+.timer-bar.mine{border-color:var(--good);box-shadow:0 0 0 2px rgba(90,163,232,.16)}
+.timer-bar.free{border-color:var(--gold)}
+.tb-clock{font-family:ui-monospace,Consolas,monospace;font-size:20px;color:var(--gold);font-weight:700;min-width:52px;text-align:center}
+.timer-bar.mine .tb-clock{color:var(--good)}
+.tb-main{flex:1;min-width:0}
+.tb-title{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tb-sub{font-size:10px;color:var(--muted);margin-top:1px}
+.progress{height:4px;background:var(--border);border-radius:2px;margin-top:5px;overflow:hidden}
+.progress i{display:block;height:100%;background:var(--gold);border-radius:2px;transition:width .4s linear}
+.timer-bar.mine .progress i{background:var(--good)}
+
+/* 流程操作 */
+.action-bar{display:flex;flex-wrap:wrap;gap:8px}
+.action-bar .btn{flex:1 1 auto;min-height:42px;font-size:13px;border-radius:10px}
+.st-steps{font-size:11px;color:var(--muted);max-height:104px;overflow:auto;margin:8px 0 0;display:flex;flex-direction:column;gap:2px}
+.st-step.done{color:var(--good)}.st-step.now{color:var(--gold);font-weight:700}
+.await-card{margin-top:8px;padding:8px 10px;border:1px solid var(--gold);border-radius:9px;background:rgba(217,177,106,.08);font-size:12px}
+.await-card b{display:block;color:var(--gold)}
+.grim-details summary{cursor:pointer;color:var(--gold);font-size:12px;padding:2px 0}
+.grimoire-table{width:100%;border-collapse:collapse;font-size:11px;margin-top:6px}
+.grimoire-table th,.grimoire-table td{border:1px solid var(--border);padding:4px 4px;text-align:left;white-space:nowrap}
+.grimoire-table td:first-child{color:var(--gold);text-align:center;width:26px}
+.grimoire-table .ev{color:var(--evil)}.grimoire-table .gd{color:var(--good)}
+
+/* 聊天页（全屏式，输入框贴底） */
+.chat-tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;margin-bottom:8px;scrollbar-width:none}
+.chat-tabs::-webkit-scrollbar{display:none}
+.chat-tab{flex:0 0 auto;padding:6px 12px;border-radius:999px;border:1px solid var(--border);background:var(--surface);
+  color:var(--muted);font-size:12px;cursor:pointer;white-space:nowrap}
+.chat-tab.active{border-color:var(--gold);color:var(--gold);background:rgba(217,177,106,.1)}
+.chat-tab.evil-tab.active{border-color:var(--evil);color:var(--evil);background:rgba(224,98,112,.12)}
+.chat-box{display:flex;flex-direction:column;height:calc(100dvh - 64px - 72px - 50px - env(safe-area-inset-bottom));min-height:320px}
+.chat-log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:8px;background:#15131d;
+  border:1px solid var(--border);border-radius:12px;min-height:0}
+.chat-composer{display:flex;gap:6px;align-items:center;margin-top:8px}
+.chat-composer .input{flex:1;min-width:0}
+.chat-composer .btn{flex:none}
+.chat-log .hint{text-align:center;margin:auto 0}
+/* 说书人私信：顶部横向玩家会话条 */
+.dm-threads-m{display:flex;gap:6px;overflow-x:auto;padding-bottom:7px;flex:0 0 auto;scrollbar-width:none}
+.dm-threads-m::-webkit-scrollbar{display:none}
+.dm-chip{flex:0 0 auto;min-width:112px;max-width:132px;text-align:left;background:var(--surface2);
+  border:1px solid var(--border);border-radius:10px;padding:6px 8px;cursor:pointer;color:var(--text);position:relative}
+.dm-chip.active{border-color:var(--gold);background:rgba(217,177,106,.1)}
+.dm-chip.dead{opacity:.55}
+.dm-chip b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dm-chip small{display:block;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.dm-chip .dot{position:absolute;top:5px;right:5px;font-style:normal;font-size:9px;background:var(--evil);color:#fff;
+  border-radius:999px;padding:0 4px;font-weight:700}
+#ctabApprove{overflow-y:auto;display:block;padding-right:2px}
+#ctabApprove.hidden{display:none!important}
+.approval{background:var(--surface);border:1px solid var(--gold);border-radius:11px;padding:10px;margin-bottom:9px}
+.approval.blocked{border-color:var(--evil)}
+.ap-head{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;color:var(--gold);margin-bottom:5px}
+.ap-q{font-size:12px;color:var(--muted);margin-bottom:5px;word-break:break-word}
+.ap-draft{width:100%;min-height:72px;background:#15131d;border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px}
+
+/* 更多/技能页 */
+.more-sub{display:none}
+.more-sub.active{display:block}
+.more-sub .sheet-title{margin:8px 0 10px}
+.more-sub .ai-log{height:220px}
+.evil-toggle{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:8px;cursor:pointer}
+
+/* 玩家端 */
+.my-role{border-radius:14px;padding:12px 13px;margin-bottom:10px}
+.mr-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mr-name{font-size:22px}
+.mr-ab{font-size:13px;line-height:1.55}
+.mr-status{font-size:11px;margin-top:6px}
+.my-role-compact{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 11px;
+  border:1px solid rgba(217,177,106,.45);border-radius:11px;background:linear-gradient(180deg,rgba(217,177,106,.1),transparent);margin-bottom:9px}
+.my-role-compact.evil{border-color:rgba(224,98,112,.55);background:linear-gradient(180deg,rgba(224,98,112,.12),transparent)}
+.mrc-left{display:flex;align-items:baseline;gap:6px;min-width:0}
+.mrc-name{font-family:Georgia,"Songti SC",serif;font-size:17px;color:var(--gold);white-space:nowrap}
+.my-role-compact.evil .mrc-name{color:var(--evil)}
+.mrc-seat{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrc-go{font-size:11px;color:var(--muted);flex:none}
+.player-actions{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0}
+.player-actions .btn{flex:1 1 auto}
+.vote-card{border:1px solid var(--good);border-radius:12px;padding:10px;margin:8px 0;background:rgba(90,163,232,.07)}
+.vote-title{font-size:13px;font-weight:600;margin-bottom:6px}
+.vote-bar{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.vote-bar .btn{min-height:44px;font-size:14px;border-radius:10px}
+.vote-note{font-size:11px;color:var(--muted);margin-top:6px}
+.night-action-card{border:1px solid var(--gold);border-radius:12px;padding:11px;margin:8px 0;background:rgba(217,177,106,.07)}
+.night-action-card h3{font-size:14px;margin-bottom:4px}
+.na-opts{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0}
+.na-opt{padding:7px 11px;border-radius:999px;border:1px solid var(--border);background:var(--surface2);font-size:12px;cursor:pointer}
+.na-opt.on{border-color:var(--gold);color:var(--gold);background:rgba(217,177,106,.14)}
+.quick-chat{display:flex;gap:6px;margin-top:8px}
+.quick-chat .input{flex:1;min-width:0}
+.waiting-hero{text-align:center;padding:14px 8px 4px}
+.waiting-hero h2{font-size:18px;color:var(--gold);margin-bottom:4px}
+.waiting-hero p{font-size:12px;color:var(--muted);margin:0 0 12px}
+.waiting-dots{display:inline-flex;gap:5px;margin-bottom:10px}
+.waiting-dots i{width:7px;height:7px;border-radius:50%;background:var(--gold);opacity:.35;animation:wdot 1.2s infinite}
+.waiting-dots i:nth-child(2){animation-delay:.2s}.waiting-dots i:nth-child(3){animation-delay:.4s}
+@keyframes wdot{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:1;transform:scale(1.15)}}
+
+/* 加入房间页 */
+.join-hero{text-align:center;padding:20px 8px 10px}
+.join-hero .brand-mark{width:52px;height:52px;font-size:24px;margin:0 auto 10px}
+.join-hero h1{font-family:Georgia,"Songti SC",serif;font-size:22px;color:var(--gold);margin:0}
+.join-hero p{font-size:12px;color:var(--muted);margin:6px 0 0}
+
+/* 弹窗（手机全屏抽屉） */
+.m-body .modal{align-items:flex-end;padding:0}
+.m-body .modal-card{width:min(100%,520px);max-height:88dvh;border-radius:16px 16px 0 0;margin:0;padding:14px 14px calc(18px + env(safe-area-inset-bottom))}
+.m-body .toast{bottom:calc(84px + env(safe-area-inset-bottom))}
+.m-body .sheet-grid{grid-template-columns:1fr 1fr}
+@media(max-width:420px){
+  .m-body .sheet-grid{grid-template-columns:1fr}
+}
