@@ -14,6 +14,7 @@ const state = {
   view: null, roles: [],
   tab: 'grim', chatTab: 'dm', moreTab: 'sheet',
   dmPlayer: (EMBED || SOLO) ? '' : (localStorage.getItem('ct_st_dm') || ''), dmSig: '', dmThreadsSig: '', dmAiBusy: false,
+  readKeys: new Set(), alertsDismissed: new Set(), turnMin: false, turnSig: '', skillFeedSig: '', alertsSig: '', pdirSig: '', suggestText: '',
   statusSig: '', sheetSig: '', stream: null, streamOn: false, viewSig: '', hot: null, lastRefreshToast: 0
 };
 
@@ -36,6 +37,315 @@ function fillLog(box, html, sig) {
   box.dataset.sig = sig;
   box.innerHTML = html;
   box.scrollTop = box.scrollHeight;
+}
+/* ---------------- 说书人：已读消息 / 未读红点 ---------------- */
+function readStoreKey() { return 'ct_st_read_' + (state.gameId || 'none'); }
+function alertStoreKey() { return 'ct_st_alerts_' + (state.gameId || 'none'); }
+function loadReadState() {
+  try { state.readKeys = new Set(JSON.parse(localStorage.getItem(readStoreKey()) || '[]')); } catch (e) { state.readKeys = new Set(); }
+  try { state.alertsDismissed = new Set(JSON.parse(localStorage.getItem(alertStoreKey()) || '[]')); } catch (e) { state.alertsDismissed = new Set(); }
+}
+function saveReadState() {
+  try { localStorage.setItem(readStoreKey(), JSON.stringify([...state.readKeys].slice(-600))); } catch (e) {}
+}
+function saveAlertState() {
+  try { localStorage.setItem(alertStoreKey(), JSON.stringify([...state.alertsDismissed].slice(-200))); } catch (e) {}
+}
+function askKeysOf(view, pid = '') {
+  const out = [];
+  for (const t of (view?.privateThreads || [])) {
+    if (pid && t.playerId !== pid) continue;
+    (t.messages || []).forEach((m, i) => { if (m.kind === 'ask') out.push(`${t.playerId}:${i}:${m.at || ''}`); });
+  }
+  return out;
+}
+function unreadMessages(view = state.view) {
+  if (!view) return { count: 0, keys: [] };
+  const keys = askKeysOf(view).filter(k => !state.readKeys.has(k));
+  return { count: keys.length, keys };
+}
+function markThreadRead(pid) {
+  const view = state.view; if (!view || !pid) return;
+  for (const k of askKeysOf(view, pid)) state.readKeys.add(k);
+  saveReadState();
+}
+function updateMsgDot() {
+  const dot = $('stMsgDot'), btn = $('stMsgBtn');
+  if (!dot) return;
+  const un = unreadMessages();
+  dot.classList.toggle('hidden', un.count === 0);
+  if (btn) btn.title = un.count ? `玩家消息（${un.count} 条未读）` : '玩家消息';
+}
+function openDMChat(pid) {
+  if (!pid) return;
+  state.tab = 'chat'; state.chatTab = 'dm'; state.dmPlayer = pid;
+  if (!EMBED && !SOLO) localStorage.setItem('ct_st_dm', pid);
+  state.dmSig = ''; state.dmThreadsSig = '';
+  hideSuggestion();
+  setTab('chat');
+  const page = $('pageChat');
+  if (page) {
+    page.querySelectorAll('.chat-tab').forEach(x => x.classList.toggle('active', x.dataset.ctab === 'dm'));
+    $('ctabDm')?.classList.remove('hidden');
+    $('ctabApprove')?.classList.add('hidden');
+  }
+  renderDM();
+  markThreadRead(pid);
+  updateMsgDot();
+}
+/* ---------------- 说书人：当前轮次 / 悬浮窗 / 技能动态 / 玩家一览 / 弹窗提醒 ---------------- */
+function roleCardOf(p) {
+  const view = state.view || {};
+  const ch = (view.script?.characters || {})[p.roleId] || {};
+  return {
+    name: p.roleName || ch.name || '—',
+    ability: ch.ability || '', type: p.type || ch.type || '', alignment: p.alignment || ch.alignment || ''
+  };
+}
+function deadlineNum(deadline) {
+  if (!deadline) return '';
+  const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+  return `<b class="dl-num" data-deadline="${deadline}">${left}</b> 秒`;
+}
+function currentTurnOf(view = state.view) {
+  if (!view || view.phase === 'waiting' || view.phase === 'ended') return null;
+  const g = view.grimoire || [];
+  if (view.phase === 'night') {
+    const aw = view.night?.awaiting;
+    if (aw) {
+      const p = g.find(x => x.id === aw.playerId);
+      const rc = p ? roleCardOf(p) : null;
+      const opts = (aw.options || []).map(o => `${o.seat}号 ${o.name}`).join('、');
+      const stage = aw.stage || 'confirm';
+      return {
+        kind: 'awaiting', stage, title: `现在轮到：${p ? p.seat + '号 ' + p.name : '玩家'} · ${aw.label || ''}`,
+        seat: p?.seat || 0, name: p?.name || '', playerId: p?.id || '',
+        roleName: rc?.name || '', ability: rc?.ability || '', type: rc?.type || '', alignment: rc?.alignment || '',
+        todo: stage === 'confirm'
+          ? `是否使用技能「${aw.label || ''}」：请让玩家在手机上选「是 / 否」；选「否」直接跳过，超时视为不使用。`
+          : `已选「是」→ 请玩家选择目标（${opts || '—'}）；选好提交后自动给出结果。`,
+        deadline: aw.deadline || 0, seconds: aw.seconds || 20
+      };
+    }
+    const step = view.night?.steps?.[view.night?.stepIndex];
+    return {
+      kind: 'step', title: step ? `夜序：${step.label}` : '夜晚步骤已全部完成',
+      todo: step ? '按夜序执行当前步骤（无需等待玩家时，点「执行下一夜序步骤」）。' : '可点「进入黎明」。',
+      playerId: '', seat: 0, roleName: '', ability: '', deadline: 0
+    };
+  }
+  if (view.phase === 'day') {
+    const ds = view.dayState || {};
+    if (ds.mode === 'speech') {
+      const sp = g.find(p => p.id === ds.speechOrder?.[ds.speechIndex]);
+      if (sp) {
+        const rc = roleCardOf(sp);
+        return { kind: 'speech', title: `现在轮到：${sp.seat}号 ${sp.name} 发言`, seat: sp.seat, name: sp.name, playerId: sp.id,
+          roleName: rc.name, ability: rc.ability, type: rc.type, alignment: rc.alignment,
+          todo: `轮流发言中（每人 ${Math.round((view.settings?.speechSeconds || 120) / 6) / 10} 分钟）；结束后点「结束当前发言 / 下一位」。`,
+          deadline: ds.speechEndsAt || 0 };
+      }
+    }
+    const cn = ds.currentNomination;
+    if (cn && !cn.settled) {
+      const a = g.find(p => p.id === cn.nominatorId), b = g.find(p => p.id === cn.nomineeId);
+      if (a && b) {
+        const rc = roleCardOf(a);
+        return { kind: 'vote', title: `现在轮到：${a.seat}号 ${a.name} 提名 ${b.seat}号 ${b.name}（投票中）`,
+          seat: a.seat, name: a.name, playerId: a.id, roleName: rc.name, ability: rc.ability, type: rc.type, alignment: rc.alignment,
+          todo: '等待玩家投票；全部投完后点「结算当前投票」。', deadline: 0 };
+      }
+    }
+    if (ds.mode === 'free' && ds.freeEndsAt) {
+      return { kind: 'free', title: '现在轮到：自由发言（最后 2 分钟）', todo: '自由讨论中，时间到自动进入提名阶段。', playerId: '', deadline: ds.freeEndsAt };
+    }
+  }
+  return null;
+}
+function turnShortLabel(cur) {
+  if (!cur) return '轮次';
+  if (cur.kind === 'awaiting') return `${cur.seat}号 ${cur.name}`.trim().slice(0, 7) || '技能';
+  if (cur.kind === 'speech') return `发言${cur.seat}号`;
+  if (cur.kind === 'vote') return `投票${cur.seat}号`;
+  if (cur.kind === 'step') return '夜序';
+  if (cur.kind === 'free') return '自由发言';
+  return '轮次';
+}
+function updateTurnBtn() {
+  const btn = $('stTurnBtn'), lab = $('stTurnBtnLabel');
+  if (!btn || !lab) return;
+  const cur = currentTurnOf();
+  lab.textContent = turnShortLabel(cur);
+  btn.title = cur ? `${cur.title}${cur.todo ? ' · ' + cur.todo : ''}（点击跳到该玩家聊天）` : '查看现在轮到谁';
+}
+function renderTurnFloat(force = false) {
+  const box = $('turnFloat'); if (!box) return;
+  const cur = currentTurnOf();
+  if (!cur) { box.classList.add('hidden'); box.innerHTML = ''; state.turnSig = ''; return; }
+  const collapsed = !!state.turnMin;
+  const sig = JSON.stringify([cur.kind, cur.stage || '', cur.title, cur.todo, cur.playerId, cur.deadline || 0, cur.roleName, cur.ability, collapsed]);
+  if (!force && state.turnSig === sig) return;
+  state.turnSig = sig;
+  box.classList.remove('hidden');
+  box.classList.toggle('min', collapsed);
+  box.innerHTML = `
+    <div class="tf-head">
+      <span class="tf-badge">当前顺序</span>
+      <b>${esc(cur.title)}</b>
+      ${cur.playerId ? `<button class="btn btn-ghost btn-sm tf-go" data-pid="${esc(cur.playerId)}">去聊天 →</button>` : ''}
+      <button class="btn btn-ghost btn-sm tf-min" id="tfMin">${collapsed ? '展开' : '收起'}</button>
+    </div>
+    ${collapsed ? '' : `
+    ${cur.roleName ? `<div class="tf-role"><span class="pill ${cur.alignment === 'evil' || cur.type === 'demon' || cur.type === 'minion' ? 'evil-pill' : ''}">${esc(cur.roleName)}${cur.type ? ' · ' + esc(typeLabel(cur.type)) : ''}</span><span class="tf-ab">技能：${esc(cur.ability || '（无说明）')}</span></div>` : ''}
+    <div class="tf-todo">${esc(cur.todo)}</div>
+    ${cur.deadline ? `<div class="tf-cd">倒计时 ${deadlineNum(cur.deadline)}（${cur.kind === 'awaiting' ? (cur.stage === 'select' ? '超时视为放弃' : '超时视为不使用技能') : '超时自动推进'}）</div>` : ''}`}`;
+  box.querySelectorAll('.tf-go').forEach(el => { el.onclick = () => openDMChat(el.dataset.pid); });
+  const minBtn = $('tfMin'); if (minBtn) minBtn.onclick = () => { state.turnMin = !state.turnMin; renderTurnFloat(true); };
+}
+function renderSkillFeed(force = false) {
+  const box = $('skillFeed'); if (!box) return;
+  const view = state.view; if (!view) return;
+  const evts = (view.skillEvents || []).slice().reverse();
+  const sig = evts.map(e => `${e.id}:${e.needsST ? 1 : 0}`).join('|') + '|' + state.alertsDismissed.size;
+  if (!force && state.skillFeedSig === sig) return;
+  state.skillFeedSig = sig;
+  if (!evts.length) { box.innerHTML = '<div class="hint" style="margin:0">本局暂无技能使用记录；轮到玩家技能时会在这里显示（是否使用 → 选择目标 → 结果）。</div>'; return; }
+  box.innerHTML = `<div class="sf-head">技能动态 <small>（技能一旦使用即标记；需说书人处理的会提醒）</small></div>` +
+    evts.slice(0, 8).map(e => {
+      const done = state.alertsDismissed.has('ev:' + e.id);
+      return `<div class="sf-row ${e.needsST ? 'need' : ''} ${done ? 'done' : ''}">
+      <div class="sf-main"><b>${e.seat}号 ${esc(e.name)} · ${esc(e.roleName || '')}「${esc(e.label || '技能')}」</b>
+        <span>${esc(e.detail || '')}</span></div>
+      <div class="sf-side">${e.at ? `<small>${fmtTime(e.at)}</small>` : ''}
+        ${e.needsST ? (done ? '<i class="sf-tag ok">已处理</i>' : '<i class="sf-tag">需说书人执行</i>') : '<i class="sf-tag auto">自动 / 仅显示</i>'}</div>
+    </div>`;
+    }).join('');
+}
+function renderPlayerDirectory(force = false) {
+  const box = $('playerDirectory'); if (!box) return;
+  const view = state.view; if (!view) return;
+  const rows = (view.grimoire || []).slice().sort((a, b) => a.seat - b.seat);
+  const aw = view.night?.awaiting;
+  const sig = JSON.stringify([rows.map(p => [p.id, p.name, p.remark || '', p.roleId, p.roleName, p.alive, p.abilityUsed, p.alignment]),
+    aw ? aw.playerId + '|' + (aw.stage || '') + '|' + (aw.label || '') : '', (view.script || {}).id]);
+  if (!force && state.pdirSig === sig) return;
+  state.pdirSig = sig;
+  box.innerHTML = rows.map(p => {
+    const rc = roleCardOf(p);
+    const busy = aw && aw.playerId === p.id;
+    const ab = rc.ability || '';
+    return `<button class="pdir-row ${p.alive ? '' : 'dead'} ${busy ? 'busy' : ''}" data-pid="${esc(p.id)}">
+      <span class="pdir-seat">${p.seat}</span>
+      <span class="pdir-main">
+        <span class="pdir-name">${esc(p.remark || p.name)}${p.remark ? ` <small>${esc(p.name)}</small>` : ''}
+          <i class="pdir-role ${rc.alignment === 'evil' ? 'ev' : 'gd'}">${esc(rc.name)}</i>
+          ${p.abilityUsed ? '<i class="sf-tag ok">技能已用</i>' : ''}${busy ? '<i class="sf-tag">轮到中</i>' : ''}</span>
+        <span class="pdir-ab">${esc(ab.length > 46 ? ab.slice(0, 46) + '…' : ab || '（无技能说明）')}</span>
+      </span>
+      <span class="pdir-go">${busy ? '▶' : '›'}</span>
+    </button>`;
+  }).join('');
+  box.querySelectorAll('.pdir-row').forEach(el => { el.onclick = () => openSeatModal(el.dataset.pid); });
+}
+function renderSTAlerts(force = false) {
+  const box = $('stAlertStack'); if (!box) return;
+  const view = state.view; if (!view) return;
+  const alerts = [];
+  const aw = view.night?.awaiting;
+  if (aw) {
+    const p = (view.grimoire || []).find(x => x.id === aw.playerId);
+    const stage = aw.stage || 'confirm';
+    alerts.push({
+      id: `aw:${aw.playerId}:${aw.label || ''}:${stage}`, tone: 'now', icon: '⏳', playerId: aw.playerId, deadline: aw.deadline || 0,
+      title: `等待 ${p ? p.seat + '号 ' + p.name : '玩家'} 行动：「${aw.label || ''}」`,
+      body: stage === 'confirm'
+        ? '技能确认：请玩家在手机上选「是 / 否」。选「否」直接跳过；超时视为不使用技能。'
+        : `玩家已选「是」，正在选择目标：${(aw.options || []).map(o => `${o.seat}号 ${o.name}`).join('、') || '—'}`
+    });
+  }
+  const evts = (view.skillEvents || []).slice().reverse().filter(e => e.needsST && !state.alertsDismissed.has('ev:' + e.id));
+  evts.slice(0, 3).forEach(e => alerts.push({
+    id: 'ev:' + e.id, tone: 'need', icon: '🔔', playerId: e.playerId || '', dismiss: true, at: e.at || 0,
+    title: `${e.seat}号 ${e.name} 使用了「${e.label || e.roleName || '技能'}」`,
+    body: `${e.detail || '技能已使用'} —— 请说书人立即执行对应技能判定。`
+  }));
+  const hidden = Math.max(0, evts.length - 3);
+  const sig = JSON.stringify(alerts.map(a => [a.id, a.title, a.body, a.deadline || 0])) + '|' + hidden;
+  if (!force && state.alertsSig === sig) return;
+  state.alertsSig = sig;
+  if (!alerts.length) { box.innerHTML = ''; return; }
+  box.innerHTML = alerts.map(a => `<div class="st-alert ${a.tone}">
+    <div class="sa-main"><b>${a.icon} ${esc(a.title)}</b><span>${esc(a.body)}</span>
+      ${a.deadline ? `<small class="sa-cd">倒计时 ${deadlineNum(a.deadline)}</small>` : ''}</div>
+    <div class="sa-acts">${a.playerId ? `<button class="btn btn-ghost btn-sm sa-chat" data-pid="${esc(a.playerId)}">打开聊天</button>` : ''}
+      ${a.dismiss ? `<button class="btn btn-accent btn-sm sa-ok" data-aid="${esc(a.id)}">已处理</button>` : ''}</div>
+  </div>`).join('') + (hidden ? `<div class="st-alert-more">另有 ${hidden} 条技能提醒已折叠，处理后会依次弹出（或到「技能动态」查看）</div>` : '');
+  box.querySelectorAll('.sa-chat').forEach(el => { el.onclick = () => openDMChat(el.dataset.pid); });
+  box.querySelectorAll('.sa-ok').forEach(el => {
+    el.onclick = () => {
+      state.alertsDismissed.add(el.dataset.aid); saveAlertState();
+      renderSTAlerts(true); renderSkillFeed(true); toast('已标记为已处理');
+    };
+  });
+}
+function hideSuggestion() {
+  state.suggestText = '';
+  const box = $('dmSuggestion'); if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+}
+function renderSuggestion(text, route) {
+  const box = $('dmSuggestion'); if (!box) return;
+  const label = String(route || '').startsWith('suggest:') ? '按当前魔典实时查询 · 短答' : 'AI 短答';
+  box.classList.remove('hidden');
+  box.innerHTML = `<div class="ds-label">${label}（确认后才会发送）</div>
+    <div class="ds-text">${esc(text)}</div>
+    <div class="row"><button class="btn btn-accent btn-sm" id="dsSend">直接发送这句</button>
+      <button class="btn btn-ghost btn-sm" id="dsHide">收起</button></div>`;
+  $('dsSend').onclick = () => { $('dmInput').value = text; sendDM(); };
+  $('dsHide').onclick = hideSuggestion;
+}
+function briefHTML(b) {
+  if (!b) return '<div class="hint">未找到该玩家</div>';
+  const ab = b.ability || '';
+  const todo = b.todoText || (b.abilityUsed ? '技能已使用，暂无待给信息。' : '暂无待给信息；轮到他使用技能时会在这里显示要给他的结果。');
+  return `<div class="brief-head">
+      <span class="pill ${b.alignment === 'evil' ? 'evil-pill' : 'gold'}">${esc(b.roleName || '—')}</span>
+      <span class="pill">${esc(typeLabel(b.type || ''))}</span>
+      <span class="pill">${b.alive ? '存活' : '死亡'}</span>
+      ${b.abilityUsed ? '<span class="pill gold">技能已用</span>' : ''}
+      ${b.awaiting ? `<span class="pill gold">${b.awaiting.stage === 'confirm' ? '等待选择是否使用' : '等待选择目标'}</span>` : ''}
+    </div>
+    <div class="brief-block"><b>角色技能</b><span>${esc(ab)}</span></div>
+    <div class="brief-block todo ${b.kind === 'awaiting' ? 'now' : ''}"><b>要给他什么 / 现在要他做什么</b><span>${esc(todo)}</span>
+      ${b.awaiting?.deadline ? `<small class="sa-cd">倒计时 ${deadlineNum(b.awaiting.deadline)}</small>` : ''}</div>
+    ${(b.given || []).length ? `<div class="brief-block"><b>最近已给他的信息</b>${b.given.map(g => `<span class="brief-give">· ${esc(String(g.text || '').replace(/^【[^】]*】\\s*/, ''))}</span>`).join('')}</div>` : ''}
+    ${b.derived ? `<div class="hint" style="margin:4px 0 0">邻座：左 ${esc(b.derived.leftName || '-')} · 右 ${esc(b.derived.rightName || '-')} ｜ 邻座邪恶 ${b.derived.neighborEvilCount ?? 0} ｜ 距最近邪恶 ${b.derived.nearestEvil ? b.derived.nearestEvil.distance + ' 座' : '—'}</div>` : ''}`;
+}
+function localBrief(pid) {
+  const view = state.view; if (!view) return null;
+  const p = (view.grimoire || []).find(x => x.id === pid); if (!p) return null;
+  const rc = roleCardOf(p);
+  const aw = view.night?.awaiting && view.night.awaiting.playerId === pid ? view.night.awaiting : null;
+  const ev = (view.skillEvents || []).filter(e => e.playerId === pid).slice(-1)[0];
+  let kind = 'none', todoText = '';
+  if (aw) {
+    kind = 'awaiting';
+    todoText = (aw.stage || 'confirm') === 'confirm'
+      ? `轮到 ${p.seat}号 ${p.name} 行动「${aw.label}」：${aw.prompt || ''}。请玩家在手机上选「是 / 否」，选「否」直接跳过，超时视为不使用。`
+      : `已选「是」，请选择目标：${(aw.options || []).map(o => `${o.seat}号 ${o.name}`).join('、')}`;
+  } else if (ev && ev.detail) todoText = ev.detail;
+  return {
+    playerId: p.id, seat: p.seat, name: p.name, alive: p.alive, roleName: rc.name, alignment: rc.alignment, type: rc.type,
+    ability: rc.ability, abilityUsed: !!p.abilityUsed, kind, todoText, given: [],
+    awaiting: aw ? { stage: aw.stage || 'confirm', deadline: aw.deadline || 0 } : null,
+    derived: p.derived ? { neighborEvilCount: p.derived.neighborEvilCount, nearestEvil: p.derived.nearestEvil, leftName: p.derived.leftName, rightName: p.derived.rightName } : null
+  };
+}
+function loadBriefInto(boxId, pid) {
+  const box = $(boxId); if (!box) return;
+  box.innerHTML = briefHTML(localBrief(pid));
+  api(`/api/games/${state.gameId}/st/brief/${encodeURIComponent(pid)}?key=${encodeURIComponent(state.stKey)}`)
+    .then(j => { const el = $(boxId); if (el) el.innerHTML = briefHTML(j.briefing); })
+    .catch(() => {});
 }
 function showScreen(name) {
   const map = { login: 'screenLogin', lobby: 'screenLobby', wait: 'screenWait', desk: 'screenDesk' };
@@ -91,6 +401,8 @@ $('createRoomBtn').onclick = async () => {
     state.gameId = j.gameId; state.stKey = j.stKey;
     if (!EMBED && !SOLO) { localStorage.setItem('ct_st_game', j.gameId); localStorage.setItem('ct_st_key', j.stKey); }
     state.dmPlayer = ''; state.dmSig = ''; state.dmThreadsSig = ''; state.statusSig = ''; state.sheetSig = '';
+    state.turnSig = ''; state.skillFeedSig = ''; state.pdirSig = ''; state.alertsSig = ''; state.suggestText = '';
+    loadReadState(); hideSuggestion();
     applyView(j.view);
     startStream();
     toast('房间已创建，把链接发给玩家吧');
@@ -348,12 +660,40 @@ async function refreshView(silent) {
   }
 }
 
+/* ---------------- 说书人：左上角悬浮按钮（当前轮次 / 玩家消息红点） ---------------- */
+function jumpToTurn() {
+  const cur = currentTurnOf();
+  if (!cur) { toast('当前没有进行中的轮次'); return; }
+  if (cur.playerId) { openDMChat(cur.playerId); toast('已跳到该玩家的聊天'); return; }
+  setTab('grim');
+  const target = $('nightInfo') || $('pageGrim');
+  if (target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function openNextUnread() {
+  const view = state.view;
+  if (!view || view.phase === 'waiting') return;
+  const un = unreadMessages(view);
+  const threads = view.privateThreads || [];
+  if (un.count) {
+    for (const k of un.keys) {
+      const pid = k.split(':')[0];
+      if (pid && threads.some(t => t.playerId === pid)) { openDMChat(pid); return; }
+    }
+  }
+  const pick = state.dmPlayer || threads.find(t => t.messages.length)?.playerId || threads[0]?.playerId;
+  if (pick) openDMChat(pick); else toast('还没有玩家消息');
+}
+$('stTurnBtn').onclick = jumpToTurn;
+$('stMsgBtn').onclick = openNextUnread;
+
 /* ---------------- 房间主界面（三键） ---------------- */
 function setTab(tab) {
   state.tab = tab;
   const ids = { chat: 'pageChat', grim: 'pageGrim', more: 'pageMore' };
   Object.entries(ids).forEach(([k, id]) => $(id).classList.toggle('active', k === tab));
   document.querySelectorAll('.m-tabbar [data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === tab));
+  if (tab === 'chat' && state.chatTab === 'dm' && state.dmPlayer) { markThreadRead(state.dmPlayer); }
+  updateMsgDot();
 }
 document.querySelectorAll('.m-tabbar [data-page]').forEach(el => { el.onclick = () => setTab(el.dataset.page); });
 $('pageChat').querySelectorAll('.chat-tab').forEach(el => {
@@ -399,6 +739,12 @@ function renderDesk() {
   renderDM();
   renderApprovals();
   renderMorePage();
+  renderTurnFloat();
+  renderSkillFeed();
+  renderPlayerDirectory();
+  renderSTAlerts();
+  updateTurnBtn();
+  updateMsgDot();
   updateBadges();
 }
 
@@ -425,15 +771,23 @@ function openSeatModal(playerId) {
   const i = sorted.findIndex(x => x.id === playerId);
   const token = view.playerTokens?.[p.id] || '';
   const link = `${shareBase()}/player.html?room=${view.id}&seat=${p.seat}&token=${encodeURIComponent(token)}`;
+  const rc = roleCardOf(p);
   showModal(`${p.seat}号 ${p.name}${p.remark ? '（' + p.remark + '）' : ''} · ${p.roleName}`, `
+    <div id="seatBrief" class="seat-brief"><div class="hint">正在读取要给他的信息…</div></div>
+    <div class="row" style="margin:8px 0 6px">
+      <button class="btn btn-accent btn-sm" id="seatOpenChat">打开他的聊天 →</button>
+    </div>
     <p class="hint">真实角色：<b class="${p.alignment === 'evil' ? 'ev' : 'gd'}" style="color:${p.alignment === 'evil' ? 'var(--evil)' : 'var(--good)'};padding:0">${esc(p.roleName)}</b>
       （${p.alignment === 'evil' ? '邪恶' : '善良'} · ${typeLabel(p.type)}）｜${p.alive ? '存活' : '死亡'}
       ${p.displayedRoleName ? `｜伪装：${esc(p.displayedRoleName)}` : ''}</p>
+    <div class="brief-block"><b>技能（${esc(rc.name)}）</b><span>${esc(rc.ability || '（无技能说明）')}</span></div>
     <div class="row"><button class="btn btn-ghost" id="seatLeft" ${i <= 0 ? 'disabled' : ''}>← 逆时针前移一位</button>
       <button class="btn btn-ghost" id="seatRight" ${i >= sorted.length - 1 ? 'disabled' : ''}>顺时针后移一位 →</button></div>
     <p class="hint">按现实围坐顺序调整，保存后所有玩家手机上的圆桌同步更新（相对位置不变，只是座号互换）。</p>
     <div class="join-link">${esc(link)}</div>
     <div class="row"><button class="btn btn-accent btn-sm" id="copyThis">复制该座位专属链接</button></div>`);
+  loadBriefInto('seatBrief', playerId);
+  $('seatOpenChat').onclick = () => { closeModal(); openDMChat(playerId); };
   $('copyThis').onclick = () => copyText(link);
   const move = delta => {
     const order = sorted.map(x => x.id);
@@ -488,6 +842,14 @@ function tickTimers() {
   });
 }
 setInterval(tickTimers, 250);
+function tickDeadlines() {
+  document.querySelectorAll('.dl-num[data-deadline]').forEach(el => {
+    const left = Math.max(0, Math.ceil((Number(el.dataset.deadline) - Date.now()) / 1000));
+    const t = String(left);
+    if (el.textContent !== t) el.textContent = t;
+  });
+}
+setInterval(tickDeadlines, 250);
 
 /* ---------------- 当前流程操作 ---------------- */
 function renderActions() {
@@ -623,19 +985,25 @@ function renderDM() {
         state.dmPlayer = el.dataset.pid;
         if (!EMBED && !SOLO) localStorage.setItem('ct_st_dm', state.dmPlayer);
         state.dmSig = ''; state.dmThreadsSig = '';
-        renderDM(); $('dmInput').focus();
+        hideSuggestion();
+        renderDM(); markThreadRead(state.dmPlayer); updateMsgDot(); $('dmInput').focus();
       };
     });
   }
   const t = threads.find(x => x.playerId === state.dmPlayer);
-  if (!t) { fillLog($('dmLog'), '<div class="hint">暂无玩家</div>', 'none'); return; }
+  if (!t) { fillLog($('dmLog'), '<div class="hint">暂无玩家</div>', 'none'); updateMsgDot(); return; }
+  const viewing = state.tab === 'chat' && state.chatTab === 'dm';
+  if (viewing && state.dmPlayer) markThreadRead(state.dmPlayer);
+  updateMsgDot();
   const sig = state.dmPlayer + '|' + t.messages.length + '|' + (t.messages[t.messages.length - 1]?.at || 0) + '|' + (needReply(t) ? 1 : 0);
   if (state.dmSig === sig) return;
   state.dmSig = sig;
   const rows = t.messages.map(m => {
     const time = m.at ? `<span class="bubble-time">${fmtTime(m.at)}</span>` : '';
-    if (m.kind === 'ask') return `<div class="bubble me"><b>${t.seat}号 ${esc(t.name)}</b>${esc(m.text)}${time}</div>`;
-    if (m.kind === 'answer' || m.kind === 'storyteller') return `<div class="bubble st"><b>说书人</b>${esc(m.text)}${time}</div>`;
+    // 微信式：玩家消息在左（them），说书人自己的回复在右（me），系统通知居中
+    if (m.kind === 'ask') return `<div class="bubble them st-ask"><b>${t.seat}号 ${esc(t.name)}</b>${esc(m.text)}${time}</div>`;
+    if (m.kind === 'answer' || m.kind === 'storyteller') return `<div class="bubble me"><b>说书人</b>${esc(m.text)}${time}</div>`;
+    if (m.kind === 'info') return `<div class="bubble them info"><b>技能 / 信息</b>${esc(m.text)}${time}</div>`;
     return `<div class="bubble sys">${esc(m.text)}</div>`;
   }).join('');
   $('dmLog').innerHTML = rows || `<div class="hint">与 ${t.seat}号 ${esc(t.name)} 还没有对话，在下方输入即可私聊他。</div>`;
@@ -649,6 +1017,7 @@ async function sendDM() {
   try {
     await api(`/api/games/${state.gameId}/st/reply`, 'POST', { stKey: state.stKey, playerId: state.dmPlayer, text });
     $('dmInput').value = '';
+    hideSuggestion();
     state.dmSig = ''; state.dmThreadsSig = '';
     await refreshView();
     toast('已发送给玩家');
@@ -656,21 +1025,26 @@ async function sendDM() {
 }
 $('dmSend').onclick = sendDM;
 $('dmInput').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendDM(); } };
+// AI 建议回复：按当前对局实时查询，只给一句短答（如「是」「最近距离：2 座」），确认后才发送
 $('dmAiDraft').onclick = async () => {
   const t = (state.view?.privateThreads || []).find(x => x.playerId === state.dmPlayer);
   if (!t) return toast('先选择一位玩家');
   const lastAsk = [...t.messages].reverse().find(m => m.kind === 'ask');
   const typed = $('dmInput').value.trim();
-  const question = typed
-    ? `玩家 ${t.seat}号 ${t.name} 发来消息：${typed}。请以说书人身份起草一条可直接回复给该玩家的简短答复（不透露其他玩家身份或隐私，遵守规则）。`
-    : (lastAsk ? `玩家 ${t.seat}号 ${t.name} 问：${lastAsk.text}。请以说书人身份起草一条可直接回复给该玩家的简短答复（不透露其他玩家身份或隐私，遵守规则）。` : '');
+  const question = typed || lastAsk?.text || '';
   if (!question) return toast('该玩家还没有提问，请先输入你想回复的内容');
   const btn = $('dmAiDraft'); btn.disabled = true;
   try {
-    const j = await api(`/api/games/${state.gameId}/ai/ask`, 'POST', { stKey: state.stKey, question });
-    $('dmInput').value = j.answer || '';
+    const j = await api(`/api/games/${state.gameId}/st/suggest`, 'POST', {
+      stKey: state.stKey, playerId: state.dmPlayer, question
+    });
+    const text = String(j.suggestion || '').trim();
+    if (!text) return toast('没有可用的建议短答');
+    state.suggestText = text;
+    renderSuggestion(text, j.route);
+    $('dmInput').value = text;
     $('dmInput').focus();
-    toast('AI 建议已填入，请核对后发送');
+    toast('AI 短答已填入，确认后发送');
   } catch (e) { toast(e.message); } finally { btn.disabled = false; }
 };
 
@@ -852,6 +1226,7 @@ async function ensureStAuth() {
   return false;
 }
 async function bootMain() {
+  loadReadState();
   if (EMBED) ['changePwBtn', 'stLogoutBtn', 'waitBack', 'backLobby'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
   $('lanInfo').textContent = `局域网：${shareBase()}`;
   const defaultId = state.scripts.find(s => s.id === 'trouble_brewing')?.id || state.scripts[0]?.id;

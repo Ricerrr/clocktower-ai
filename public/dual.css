@@ -101,6 +101,13 @@ main{max-width:1500px;margin:0 auto;padding:16px 18px 60px}
 .bubble.info{align-self:flex-start;background:var(--surface2);border:1px solid var(--border);border-left:2px solid var(--gold)}
 .bubble.sys{align-self:center;background:transparent;color:var(--muted);font-size:11px;padding:1px 6px;text-align:center;max-width:96%}
 .bubble.pending-b{color:var(--gold)}
+.bubble.them{align-self:flex-start;background:rgba(90,163,232,.14);border:1px solid rgba(90,163,232,.38);border-top-left-radius:3px}
+.bubble.me{border-top-right-radius:3px}
+.bubble.them.st-b{border-left:2px solid var(--good);background:rgba(90,163,232,.12)}
+.bubble.them.st-ask{border-left:2px solid var(--gold);background:rgba(90,163,232,.12)}
+.bubble.them.skill{border-left:2px solid var(--good);background:rgba(90,163,232,.1)}
+.bubble.them.info{border-left:2px solid var(--gold)}
+.evil-msg.them{align-self:flex-start}
 .evil-msg{border-radius:7px;padding:5px 8px;background:var(--surface);border-left:2px solid var(--evil);white-space:pre-wrap;word-break:break-word;font-size:12px;max-width:88%;align-self:flex-start}
 .evil-msg b{display:block;font-size:10px;opacity:.8;margin-bottom:1px}
 .evil-msg.me{align-self:flex-end;background:rgba(224,98,112,.14);border-left:none;border-right:2px solid var(--evil)}

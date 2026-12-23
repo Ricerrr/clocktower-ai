@@ -188,30 +188,34 @@ function renderChatThread(view, cur) {
   if (cur.key === 'public') {
     const msgs = view.publicMessages || [];
     sig = 'pub|' + msgs.length + '|' + (msgs[msgs.length - 1]?.at || '');
-    html = msgs.map(m => `<div class="msg ${m.kind || 'system'}">${m.name ? `<span class="who">${m.seat}号 ${esc(m.name)}：</span>` : ''}${esc(m.text)}</div>`).join('')
-      || '<div class="hint">还没有人说话。</div>';
+    html = msgs.map(m => {
+      if (!m.playerId) return `<div class="bubble sys">${esc(m.text)}</div>`;
+      const mine = m.playerId === state.playerId;
+      const t = m.at ? `<span class="bubble-time">${fmtTime(m.at)}</span>` : '';
+      return `<div class="bubble ${mine ? 'me' : 'them'} pub-b"><b>${mine ? '你' : `${m.seat ? m.seat + '号 ' : ''}${esc(m.name || '玩家')}`}</b>${esc(m.text)}${t}</div>`;
+    }).join('') || '<div class="hint">还没有人说话。</div>';
   } else if (cur.key === 'st') {
     const msgs = view.storyMessages || [];
     sig = 'st|' + msgs.length + '|' + (msgs[msgs.length - 1]?.at || '') + '|' + (view.pendingAsk ? 1 : 0);
     html = msgs.map(m => {
       const t = m.at ? `<span class="bubble-time">${fmtTime(m.at)}</span>` : '';
-      if (m.kind === 'ask') return `<div class="bubble me">${esc(m.text)}${t}</div>`;
-      if (m.kind === 'answer' || m.kind === 'storyteller') return `<div class="bubble st"><b>说书人</b>${esc(m.text)}${t}</div>`;
-      if (m.kind === 'info') return `<div class="bubble st skill"><b>${m.skill ? '技能结算' : '说书人'}</b>${esc(m.text)}${t}</div>`;
+      if (m.kind === 'ask') return `<div class="bubble me"><b>你</b>${esc(m.text)}${t}</div>`;
+      if (m.kind === 'answer' || m.kind === 'storyteller') return `<div class="bubble them st-b"><b>说书人</b>${esc(m.text)}${t}</div>`;
+      if (m.kind === 'info') return `<div class="bubble them skill"><b>${m.skill ? '技能结算' : '说书人'}</b>${esc(m.text)}${t}</div>`;
       if (m.kind === 'system') return `<div class="bubble sys">${esc(m.text)}</div>`;
-      return `<div class="bubble info"><b>说书人私信</b>${esc(m.text)}${t}</div>`;
+      return `<div class="bubble them info"><b>说书人私信</b>${esc(m.text)}${t}</div>`;
     }).join('') + (view.pendingAsk ? '<div class="bubble sys pending-b">已送达，等待说书人回复…</div>' : '')
       || '<div class="hint">还没有对话，向说书人提问试试（规则 / 自己的状态 / 角色技能）。</div>';
   } else if (cur.key === 'evil') {
     const msgs = view.evilChat || [];
     sig = 'ev|' + msgs.length + '|' + (msgs[msgs.length - 1]?.at || '');
-    html = msgs.length ? msgs.map(m => `<div class="evil-msg ${m.playerId === state.playerId ? 'me' : ''}"><b>${esc(m.name)}${m.at ? ` · ${fmtTime(m.at)}` : ''}</b>${esc(m.text)}</div>`).join('')
+    html = msgs.length ? msgs.map(m => `<div class="evil-msg ${m.playerId === state.playerId ? 'me' : 'them'}"><b>${esc(m.name)}${m.at ? ` · ${fmtTime(m.at)}` : ''}</b>${esc(m.text)}</div>`).join('')
       : '<div class="hint" style="margin:auto">邪恶阵营群聊已开启，队友之间可以在这里讨论。</div>';
   } else {
     const pid = cur.key.slice(2);
     const msgs = (view.whispers || []).filter(m => m.from === pid || m.to === pid);
     sig = 'p|' + pid + '|' + msgs.length + '|' + (msgs[msgs.length - 1]?.at || '');
-    html = msgs.map(m => `<div class="bubble ${m.from === state.playerId ? 'me' : 'st'}">${esc(cleanWhisperText(m))}${m.at ? `<span class="bubble-time">${fmtTime(m.at)}</span>` : ''}</div>`).join('')
+    html = msgs.map(m => `<div class="bubble ${m.from === state.playerId ? 'me' : 'them'}"><b>${m.from === state.playerId ? '你' : `${m.fromName || '对方'}`}</b>${esc(cleanWhisperText(m))}${m.at ? `<span class="bubble-time">${fmtTime(m.at)}</span>` : ''}</div>`).join('')
       || '<div class="hint">你们还没有私聊，直接发消息开始吧。</div>';
   }
   fillLog(box, html, sig);
@@ -386,13 +390,29 @@ function renderDawnTTS(msgs) {
 function renderNightAction() {
   const a = state.view.night?.awaiting, box = $('nightActionBox');
   if (!a) { box.classList.add('hidden'); box.innerHTML = ''; state.nightSig = ''; state.naExpiredSig = ''; return; }
-  const sig = [a.playerId, a.label, a.prompt || '', a.count || 1, a.deadline || 0, a.startedAt || 0,
+  const stage = a.stage || 'confirm';
+  const sig = [a.playerId, a.label, stage, a.prompt || '', a.count || 1, a.deadline || 0, a.startedAt || 0,
     (a.options || []).map(o => o.id).join(',')].join('|');
   if (state.nightSig === sig && !box.classList.contains('hidden')) return;
   state.nightSig = sig;
   box.classList.remove('hidden');
   const left = Math.max(0, Math.ceil(((a.deadline || 0) - Date.now()) / 1000));
-  box.innerHTML = `<h3>夜晚行动：${esc(a.label)}</h3>
+  if (stage === 'confirm') {
+    box.innerHTML = `<h3>是否使用技能：${esc(a.label)}</h3>
+      <div class="hint" style="margin:2px 0">${esc(a.prompt || '')}</div>
+      <div class="na-deadline">请在 <b id="naCountdown">${left}s</b> 内选择；超时默认不使用技能</div>
+      <div class="row na-confirm-row">
+        <button class="btn btn-accent" id="nightUseYes">是，使用技能</button>
+        <button class="btn btn-ghost" id="nightSkip">否，不使用技能</button>
+      </div>`;
+    $('nightUseYes').onclick = () => api(`/api/games/${state.gameId}/night/action`, 'POST', { ...auth(), use: true })
+      .then(() => { toast('请选择目标'); state.nightSig = ''; return refreshView(); }).catch(e => toast(e.message));
+    $('nightSkip').onclick = () => api(`/api/games/${state.gameId}/night/action`, 'POST', { ...auth(), skip: true })
+      .then(() => { toast('已选择不使用技能'); state.nightSig = ''; return refreshView(); }).catch(e => toast(e.message));
+    return;
+  }
+  const count = a.count || 1;
+  box.innerHTML = `<h3>选择目标：${esc(a.label)}</h3>
     <div class="hint" style="margin:2px 0">${esc(a.prompt || '')}</div>
     <div class="na-deadline">请在 <b id="naCountdown">${left}s</b> 内选择，超时默认不使用技能</div>
     <div class="na-opts" id="nightTargets"></div>
@@ -406,7 +426,7 @@ function renderNightAction() {
     $('nightTargets').querySelectorAll('.na-opt').forEach(el => {
       el.onclick = () => {
         const id = el.dataset.id;
-        chosen = a.count === 2 ? (chosen.includes(id) ? chosen.filter(x => x !== id) : [...chosen, id].slice(-2)) : [id];
+        chosen = count === 2 ? (chosen.includes(id) ? chosen.filter(x => x !== id) : [...chosen, id].slice(-2)) : [id];
         renderOpts();
       };
     });

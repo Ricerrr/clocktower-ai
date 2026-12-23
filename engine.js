@@ -307,6 +307,7 @@ function createGame({ scriptId, roomName, players, settings = {}, hostName = '�
       onBlock: null, tieFloor: null },
     messages: { public: [], evil: [], private: {} },
     evilChatOpen: true,
+    skillEvents: [],
     settings: defaultSettings(settings),
     winner: null, winnerReason: '',
     stKey: 'ST' + rand(100000) + '_' + Date.now().toString(36),
@@ -363,6 +364,7 @@ function createRoom({ scriptId, roomName, playerCount, settings = {}, hostName =
       nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
       onBlock: null, tieFloor: null },
     messages: { public: [], evil: [], private: {} },
+    skillEvents: [],
     settings: defaultSettings(settings),
     winner: null, winnerReason: '',
     stKey: 'ST' + rand(100000) + '_' + Date.now().toString(36),
@@ -694,7 +696,8 @@ const LOCAL_SKILLS = {
   fortune_teller: { id: 'fortune_teller', label: '占卜师', desc: '查看你本夜占卜的结果' },
   washerwoman: { id: 'washerwoman', label: '洗衣妇', desc: '查看你得知的镇民线索' },
   librarian: { id: 'librarian', label: '图书管理员', desc: '查看你得知的外来者线索' },
-  investigator: { id: 'investigator', label: '调查员', desc: '查看你得知的爪牙线索' }
+  investigator: { id: 'investigator', label: '调查员', desc: '查看你得知的爪牙线索' },
+  clockmaker: { id: 'clockmaker', label: '钟表匠', desc: '查看恶魔与爪牙之间最近的座位距离' }
 };
 function localSkillOf(g, p) {
   const shown = p.drunk && p.displayedRoleId ? g.script.characters[p.displayedRoleId] : charOf(g, p);
@@ -771,6 +774,7 @@ function deliverSkillInfo(g, playerId) {
     const p = g.players.find(x => x.id === playerId);
     pushPrivate(g, playerId, r.text, 'info', { from: 'storyteller', skill: true, skillId: r.skill.id, effective: r.effective });
     record(g, 'info', { actorId: p.id, actorName: p.name, seat: p.seat, tag: r.skill.id, text: r.text, secret: true });
+    addSkillEvent(g, { playerId, label: r.skill.label, detail: String(r.text || '').replace(/^【[^】]*】\s*/, ''), needsST: false, auto: true });
     g.log.push({ at: Date.now(), text: `${p.name} 本地技能结算（${r.skill.label}）` });
     saveGames();
   }
@@ -905,6 +909,7 @@ function resetRoundRuntime(g, label) {
     nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
     onBlock: null, tieFloor: null };
   g.messages = { public: [], evil: [], private: {} };
+  g.skillEvents = [];
   // 邪恶阵营从开局起就互认并拥有群聊（玩家端直接显示队友角色与邪恶阵营群聊）
   g.evilChatOpen = true;
   g.settings.stCanViewEvilChat = false;
@@ -955,7 +960,7 @@ function nightStepRequiresInput(step) {
   return ['poison', 'fortune_teller', 'monk', 'imp_kill', 'scarlet_woman_kill', 'ravenkeeper', 'butler'].includes(step);
 }
 const AUTO_STEPS = new Set(['minion_group','poison','imp_info','washerwoman','librarian','investigator','chef','empath',
-  'fortune_teller','butler','spy','monk','imp_kill','scarlet_woman','ravenkeeper','undertaker']);
+  'fortune_teller','butler','spy','monk','imp_kill','scarlet_woman','ravenkeeper','undertaker','clockmaker']);
 // 夜序步骤 → 角色映射（剧本 JSON 可省略 character 字段，引擎按步骤名自动定位）
 const STEP_ROLE = {
   poisoner:'poisoner', imp_info:'imp', imp_kill:'imp', scarlet_woman_kill:'imp', demon_info:'imp',
@@ -1002,6 +1007,8 @@ function setNightAwaiting(g, a) {
   a.seconds = sec;
   a.startedAt = now;
   a.deadline = now + sec * 1000;
+  // 两段式：先问「是否使用技能（是 / 否）」，选「是」后再进入选目标阶段
+  a.stage = a.stage || 'confirm';
   g.night.awaiting = a;
   const actor = g.players.find(p => p.id === a.playerId);
   if (actor) {
@@ -1025,6 +1032,9 @@ function skipAwaiting(g, reason = 'skip') {
     pushPrivate(g, actor.id, text, 'storyteller', { from: 'storyteller', skillSkip: true });
     recordBy(g, actor, 'night_action', { text: `${actor.name}（${actor.seat}号）${reason === 'timeout' ? '超时未选择' : '放弃'}「${a.label}」，本次技能未使用`, secret: true });
     g.night.events.push(`${actor.name} ${reason === 'timeout' ? '超时未行动（技能未使用）' : '放弃行动（技能未使用）'}`);
+    addSkillEvent(g, { playerId: a.playerId, label: a.label || '',
+      detail: reason === 'timeout' ? `超过 ${sec} 秒未选择 → 本次未使用技能` : '选择「不是」→ 跳过，本次未使用技能',
+      needsST: false, auto: false });
   }
   return { skipped: true, playerId: a.playerId, reason, label: a.label };
 }
@@ -1032,6 +1042,44 @@ function skipNightAction(g, playerId) {
   if (!g.night.awaiting) throw new Error('当前没有待执行的行动');
   if (g.night.awaiting.playerId !== playerId) throw new Error('还不是你行动');
   return skipAwaiting(g, 'skip');
+}
+// 「是否使用技能」选「是」→ 进入目标选择阶段（重新计时 20 秒）
+function confirmNightAction(g, playerId) {
+  const a = g.night.awaiting;
+  if (!a) throw new Error('当前没有待执行的行动');
+  if (a.playerId !== playerId) throw new Error('还不是你行动');
+  if (a.stage === 'select') return { ok: true, stage: 'select', awaiting: a };
+  const sec = Math.max(3, Number(g.settings?.skillChoiceSeconds) || 20);
+  const now = Date.now();
+  a.stage = 'select';
+  a.startedAt = now;
+  a.deadline = now + sec * 1000;
+  const p = g.players.find(x => x.id === playerId);
+  if (p) pushPrivate(g, p.id, `【说书人】你选择使用「${a.label}」。请选择目标：${a.prompt || ''}`, 'storyteller', { from: 'storyteller', skillUse: true });
+  saveGames();
+  return { ok: true, stage: 'select', awaiting: a };
+}
+// 技能动态：记录玩家何时使用了什么技能、结果/目标是什么；说书人端据此展示与弹窗提醒
+function addSkillEvent(g, evt = {}) {
+  if (!Array.isArray(g.skillEvents)) g.skillEvents = [];
+  const p = g.players.find(x => x.id === evt.playerId);
+  const role = p ? charOf(g, p) : null;
+  const item = {
+    id: 'SE' + Date.now().toString(36) + rand(999).toString(36),
+    at: evt.at || Date.now(),
+    playerId: p?.id || evt.playerId || '',
+    seat: p?.seat || evt.seat || 0,
+    name: p?.name || evt.name || '',
+    roleName: role?.name || evt.roleName || '',
+    label: evt.label || '',
+    detail: evt.detail || '',
+    needsST: !!evt.needsST,
+    auto: evt.auto !== false
+  };
+  g.skillEvents.push(item);
+  if (g.skillEvents.length > 80) g.skillEvents = g.skillEvents.slice(-80);
+  saveGames();
+  return item;
 }
 // 自动按夜序推进：依次执行所有可自动步骤，直到需要某位玩家选择、遇到需说书人裁定的引导步骤或夜序结束
 function nightAutoRun(g) {
@@ -1052,7 +1100,8 @@ function executeNightStep(g) {
   const step = g.night.steps[g.night.stepIndex];
   const s = step.step;
   // 未实现自动化的剧本步骤 → 生成说书人裁定卡，按序引导而不泄露具体身份
-  if (step.guide || !AUTO_STEPS.has(s)) {
+  // （钟表匠已实现本地自动结算，不因剧本里的 guide 标记而卡住）
+  if ((step.guide && s !== 'clockmaker') || !AUTO_STEPS.has(s)) {
     const card = buildGuideCard(g, step);
     if (!g.storytellerCards) g.storytellerCards = [];
     g.storytellerCards.push(card);
@@ -1165,6 +1214,24 @@ function executeNightStep(g) {
     recordBy(g, actor, 'info', { tag: 'empath', text: msg, secret: true });
     g.night.stepIndex++; return { label: step.label, done: true };
   }
+  // 钟表匠：纯信息技能，本地直接算恶魔与爪牙最近座次距离；即使剧本标记 guide 也自动结算（仅显示给说书人）
+  if (s === 'clockmaker') {
+    const ring = g.players.slice().sort((a, b) => a.seat - b.seat);
+    const dIdx = ring.findIndex(p => p.alive && charOf(g, p).type === 'demon');
+    const mIdx = ring.map((p, i) => ({ p, i })).filter(x => x.p.alive && charOf(g, x.p).type === 'minion');
+    let truth = 0;
+    if (dIdx >= 0 && mIdx.length) truth = Math.min(...mIdx.map(x => ringDistance(dIdx, x.i, ring.length)));
+    const maxD = Math.max(1, Math.floor(ring.length / 2));
+    const fakeOpts = Array.from({ length: maxD }, (_, i) => i + 1).filter(x => x !== truth);
+    const fake = misinfo(g, actor, 'clockmaker', fakeOpts.length ? fakeOpts : [truth]);
+    const st = statusCheck(g, actor);
+    const val = st.incapacitated ? fake : truth;
+    const msg = `【首夜·钟表匠】恶魔与爪牙之间最近的距离是 ${val} 座。`;
+    pushPrivate(g, actor.id, msg, 'night');
+    recordBy(g, actor, 'info', { tag: 'clockmaker', text: msg, secret: true });
+    addSkillEvent(g, { playerId: actor.id, label: step.label || '钟表匠', detail: `得知恶魔与爪牙最近距离：${val} 座`, needsST: false, auto: true });
+    g.night.stepIndex++; return { label: step.label, done: true };
+  }
   if (s === 'undertaker') {
     const ex = g.night.executedToday;
     const text = ex ? `【第${g.day}夜·送葬者】今天白天被处决的 ${ex.name} 是【${charOf(g, ex).name}】。` : `【第${g.day}夜·送葬者】今天白天无人被处决。`;
@@ -1230,36 +1297,48 @@ function submitNightAction(g, playerId, targetIds) {
     throw new Error('占卜师需选择两名不同的玩家');
   const st = statusCheck(g, actor); // 行动结算瞬间的状态判定
   const incap = st.incapacitated;
+  let eventDetail = '';
   if (a.step === 'poison') {
     if (!incap) addStatus(g, targets[0], 'poisoned', { source: 'poisoner', sourceId: actor.id, expires: 'nextDusk' });
     const evt = incap ? `投毒者选择了 ${targets[0].name}（能力未生效）` : `投毒者毒了 ${targets[0].name}`;
     g.night.events.push(evt);
     recordBy(g, actor, 'night_action', { targetId: targets[0].id, targetName: targets[0].name, text: evt, secret: true });
     pushPrivate(g, actor.id, `【投毒者】你已对 ${targets[0].name}(${targets[0].seat}号) 下毒。`, 'night');
+    eventDetail = `选择 ${targets[0].seat}号 ${targets[0].name}${incap ? '（能力未生效）' : ''}`;
   } else if (a.step === 'fortune_teller') {
     const yes = targets.some(t => registersAsDemon(g, t)) || targets.some(t => t.id === g.fortuneTellerRedHerring);
-    const msg = `【第${g.day}夜·占卜师】你选择了 ${targets.map(t => t.name + '(' + t.seat + '号)').join(' 与 ')}，结果是：${incap ? (yes ? '否' : '是') : (yes ? '是' : '否')}。`;
+    const result = incap ? (yes ? '否' : '是') : (yes ? '是' : '否');
+    const msg = `【第${g.day}夜·占卜师】你选择了 ${targets.map(t => t.name + '(' + t.seat + '号)').join(' 与 ')}，结果是：${result}。`;
     pushPrivate(g, actor.id, msg, 'night');
     recordBy(g, actor, 'info', { tag: 'fortune_teller', text: msg, secret: true, targetId: targets[0].id });
     g.night.events.push(`占卜师查验了 ${targets.map(t => t.name).join('、')}`);
+    eventDetail = `选择 ${targets.map(t => t.seat + '号 ' + t.name).join(' 与 ')} → 结果：${result}`;
   } else if (a.step === 'monk') {
     if (!incap) addStatus(g, targets[0], 'protected', { source: 'monk', sourceId: actor.id, expires: 'dawn' });
     const evt = incap ? `僧侣选择了 ${targets[0].name}（能力未生效）` : `僧侣守护了 ${targets[0].name}`;
     g.night.events.push(evt);
     recordBy(g, actor, 'night_action', { targetId: targets[0].id, targetName: targets[0].name, text: evt, secret: true });
     pushPrivate(g, actor.id, `【僧侣】今夜你守护了 ${targets[0].name}(${targets[0].seat}号)。`, 'night');
+    eventDetail = `守护 ${targets[0].seat}号 ${targets[0].name}${incap ? '（能力未生效）' : ''}`;
   } else if (a.step === 'imp_kill' || a.step === 'scarlet_woman_kill') {
     resolveDemonKill(g, actor, targets[0]);
+    eventDetail = g.night.events[g.night.events.length - 1] || `选择击杀 ${targets[0].seat}号 ${targets[0].name}`;
   } else if (a.step === 'ravenkeeper') {
     const msg = `【渡鸦看守者】${targets[0].name}(${targets[0].seat}号) 的真实身份是【${charOf(g, targets[0]).name}】。`;
     pushPrivate(g, actor.id, msg, 'night');
     recordBy(g, actor, 'info', { tag: 'ravenkeeper', text: msg, secret: true });
+    eventDetail = `查验 ${targets[0].seat}号 ${targets[0].name} → ${charOf(g, targets[0]).name}`;
   } else if (a.step === 'butler') {
     actor.masterId = targets[0].id;
     addStatus(g, actor, 'master', { source: 'butler', masterId: targets[0].id });
     recordBy(g, actor, 'night_action', { targetId: targets[0].id, targetName: targets[0].name, text: `管家选择 ${targets[0].name} 为主人`, secret: true });
     pushPrivate(g, actor.id, `【管家】你的主人是 ${targets[0].name}(${targets[0].seat}号)。`, 'night');
+    eventDetail = `选择 ${targets[0].seat}号 ${targets[0].name} 为主人`;
   }
+  actor.abilityUsed = true;
+  // 纯信息技（占卜师 / 渡鸦看守者）本地自动结算、无需说书人操作；其余技能提醒说书人立即查看/执行
+  const autoInfo = ['fortune_teller', 'ravenkeeper'].includes(a.step);
+  addSkillEvent(g, { playerId, label: a.label || '', detail: eventDetail, needsST: !autoInfo, auto: true });
   g.night.awaiting = null;
   g.night.stepIndex++;
   saveGames();
@@ -1859,7 +1938,7 @@ function getStorytellerView(g) {
       playerTokens: g.playerTokens || {}, approvals: [], approvedLog: [], assignmentReport: null,
       evilChatOpen: false, evilChatVisible: null, publicMessages: g.messages.public,
       record: { entries: [], total: 0 }, night: { stepIndex: 0, steps: [], awaiting: null, events: [] },
-      dayState: g.dayState, privateThreads: [], storytellerCards: [], misinfoCount: 0,
+      dayState: g.dayState, privateThreads: [], storytellerCards: [], misinfoCount: 0, skillEvents: [],
       derived: g.derived || null, settings: g.settings, log: g.log || []
     };
   }
@@ -1896,8 +1975,157 @@ function getStorytellerView(g) {
       messages: (g.messages.private[p.id] || []).filter(m => ['ask', 'answer', 'storyteller', 'system', 'info'].includes(m.kind))
     })),
     evilChatVisible: g.settings.stCanViewEvilChat ? g.messages.evil : null,
+    skillEvents: (g.skillEvents || []).slice(-20),
     settings: g.settings,
     log: g.log
+  };
+}
+
+// ---------------- 说书人：玩家简报 / AI 建议回复（短答） ----------------
+function roleAbilityOf(g, p) { return charOf(g, p)?.ability || ''; }
+function ringDistanceSeats(a, b, n) { const d = Math.abs(a - b); return Math.min(d, n - d); }
+function stripMsgPrefix(t) { return String(t || '').replace(/^【[^】]*】\s*/, '').replace(/\s+/g, ' ').trim(); }
+function mentionedPlayers(g, q) {
+  const out = [];
+  for (const m of String(q || '').matchAll(/(?:(\d+)\s*号|角色\s*(\d+))/g)) {
+    const seat = Number(m[1] || m[2]);
+    const p = g.players.find(x => x.seat === seat);
+    if (p && !out.includes(p)) out.push(p);
+  }
+  for (const p of g.players.slice().sort((a, b) => b.name.length - a.name.length)) {
+    if (p.name && String(q).includes(p.name) && !out.includes(p)) out.push(p);
+  }
+  return out;
+}
+function currentTurnLabel(g) {
+  if (g.phase === 'night') {
+    if (g.night?.awaiting) {
+      const p = g.players.find(x => x.id === g.night.awaiting.playerId);
+      return p ? `${p.seat}号 ${p.name}（${g.night.awaiting.label}）` : '';
+    }
+    const step = g.night?.steps?.[g.night?.stepIndex];
+    return step ? `夜序：${step.label}` : '';
+  }
+  if (g.phase === 'day') {
+    const ds = g.dayState || {};
+    if (ds.mode === 'speech') {
+      const p = g.players.find(x => x.id === ds.speechOrder?.[ds.speechIndex]);
+      if (p) return `${p.seat}号 ${p.name} 发言`;
+    }
+    if (ds.currentNomination && !ds.currentNomination.settled) {
+      const a = g.players.find(x => x.id === ds.currentNomination.nominatorId);
+      const b = g.players.find(x => x.id === ds.currentNomination.nomineeId);
+      if (a && b) return `${a.seat}号 ${a.name} 提名 ${b.seat}号 ${b.name}（投票中）`;
+    }
+  }
+  return '';
+}
+// 说书人点击「AI 建议回复」时调用：按当前对局实时状态给出短答（不写长篇依据）
+function suggestReply(g, playerId, typedQuestion = '') {
+  const p = g.players.find(x => x.id === playerId);
+  if (!p) throw new Error('玩家不存在');
+  let q = String(typedQuestion || '').trim();
+  if (!q) {
+    const msgs = g.messages.private[playerId] || [];
+    const lastAsk = [...msgs].reverse().find(m => m.kind === 'ask');
+    q = lastAsk ? String(lastAsk.text || '') : '';
+  }
+  if (!q) throw new Error('没有可建议回复的问题');
+  const t = q.replace(/\s+/g, '');
+  const who = mentionedPlayers(g, q);
+  const n = g.players.length || 1;
+  // 1) 距离类：两玩家之间距离 / 恶魔与爪牙最近距离 / 某玩家距最近邪恶
+  if (/(距离|多远|几座|相隔|间隔|相距)/.test(t)) {
+    if (who.length >= 2) return { text: `${ringDistanceSeats(who[0].seat, who[1].seat, n)} 座`, route: 'suggest:distance', playerId };
+    if (/钟表匠/.test(t) && p.roleId === 'clockmaker') {
+      const rec = recordedInfoFor(g, playerId, 'clockmaker');
+      if (rec) {
+        const m = stripMsgPrefix(rec.text).match(/距离是?\s*(\d+)\s*座/);
+        if (m) return { text: `最近距离：${m[1]} 座`, route: 'suggest:distance', playerId };
+      }
+    }
+    const evil = g.players.filter(x => charOf(g, x).alignment === 'evil');
+    const demon = evil.find(x => charOf(g, x).type === 'demon');
+    const minions = evil.filter(x => charOf(g, x).type === 'minion');
+    if (who.length >= 1) {
+      const target = who[0];
+      const der = target.derived || g.players.find(x => x.id === target.id)?.derived;
+      if (der?.nearestEvil && !/(恶魔与爪牙|爪牙和恶魔|恶魔和爪牙|爪牙与恶魔|钟表匠)/.test(t)) {
+        return { text: `距最近邪恶：${der.nearestEvil.distance} 座`, route: 'suggest:distance', playerId };
+      }
+    }
+    let d = null;
+    if (demon && minions.length) d = Math.min(...minions.map(m => ringDistanceSeats(demon.seat, m.seat, n)));
+    else if (g.derived?.evilPairs?.length) d = Math.min(...g.derived.evilPairs.map(x => x.distance));
+    if (d !== null) return { text: `最近距离：${d} 座`, route: 'suggest:distance', playerId };
+  }
+  // 2) 身份是非题 / 角色询问：直接查看魔典作答（短答）
+  if (who.length) {
+    const target = who[0];
+    const c = charOf(g, target);
+    if (/(是不是|是否为|吗|是否)/.test(t) && /(好人|坏人|善良|邪恶|恶魔|爪牙|镇民|外来者|村民)/.test(t)) {
+      if (/恶魔/.test(t)) return { text: c.type === 'demon' ? '是' : '不是', route: 'suggest:identity', playerId };
+      if (/爪牙/.test(t)) return { text: c.type === 'minion' ? '是' : '不是', route: 'suggest:identity', playerId };
+      if (/(好人|善良)/.test(t)) return { text: c.alignment === 'good' ? '是' : '不是', route: 'suggest:identity', playerId };
+      if (/(坏人|邪恶)/.test(t)) return { text: c.alignment === 'evil' ? '是' : '不是', route: 'suggest:identity', playerId };
+      if (/镇民/.test(t)) return { text: c.type === 'townsfolk' ? '是' : '不是', route: 'suggest:identity', playerId };
+      if (/外来者/.test(t)) return { text: c.type === 'outsider' ? '是' : '不是', route: 'suggest:identity', playerId };
+    }
+    if (/(什么角色|什么身份|是谁|身份是什么|角色是什么|是啥角色|什么阵营)/.test(t)) {
+      return { text: /阵营/.test(t) ? (c.alignment === 'good' ? '善良' : '邪恶') : c.name, route: 'suggest:identity', playerId };
+    }
+  }
+  // 3) 问到自己角色的技能结果：走本地确定性结算，再压成短答
+  if (/(技能|能力|结果|信息|查验|占卜|邻座|邻居|几对|线索)/.test(t)) {
+    const sk = answerSkillQuery(g, playerId);
+    if (sk.supported) {
+      const txt = stripMsgPrefix(sk.text);
+      const m = txt.match(/距离是?\s*(\d+)\s*座/);
+      if (m) return { text: `最近距离：${m[1]} 座`, route: 'suggest:skill', playerId };
+      const num = txt.match(/有\s*(\d+)\s*(名|对)/);
+      if (num) return { text: `${num[1]} ${num[2] === '对' ? '对' : '名'}`, route: 'suggest:skill', playerId };
+      return { text: txt.length > 42 ? txt.slice(0, 42) + '…' : txt, route: 'suggest:skill', playerId };
+    }
+  }
+  // 4) 当前轮到谁 / 简单状态
+  if (/(轮到谁|谁轮到|现在是谁|到谁了|谁行动|谁发言)/.test(t)) {
+    const cur = currentTurnLabel(g);
+    if (cur) return { text: cur, route: 'suggest:turn', playerId };
+  }
+  if (/(谁被处决|处决了谁|今天谁出局|是否有人被处决)/.test(t)) {
+    return { text: g.dayState?.executed ? g.dayState.executed.name : '无人被处决', route: 'suggest:state', playerId };
+  }
+  return null;
+}
+// 玩家简报：给说书人点开玩家时看「要给他什么」
+function playerBriefing(g, playerId) {
+  const p = g.players.find(x => x.id === playerId);
+  if (!p) throw new Error('玩家不存在');
+  const role = charOf(g, p);
+  const sk = answerSkillQuery(g, playerId);
+  const awaiting = g.night?.awaiting && g.night.awaiting.playerId === playerId ? g.night.awaiting : null;
+  let todoText = '', kind = 'none';
+  if (awaiting) {
+    const opts = (awaiting.options || []).map(o => `${o.seat}号 ${o.name}`).join('、');
+    if (awaiting.stage === 'confirm') {
+      todoText = `【说书人·技能询问】轮到 ${p.seat}号 ${p.name} 行动「${awaiting.label}」：${awaiting.prompt}。请在 ${awaiting.seconds || g.settings?.skillChoiceSeconds || 20} 秒内选择是否使用技能（是 / 否）；选「否」直接跳过，超时默认不使用。`;
+    } else {
+      todoText = `【说书人·技能询问】轮到 ${p.seat}号 ${p.name} 行动「${awaiting.label}」：${awaiting.prompt}。候选：${opts || '—'}。`;
+    }
+    kind = 'awaiting';
+  } else if (sk.supported) {
+    todoText = sk.text || '';
+    kind = 'info';
+  }
+  const given = ensureRecord(g).entries.filter(e => e.actorId === playerId && e.type === 'info').slice(-3).map(e => ({ at: e.at, text: e.text }));
+  return {
+    playerId, seat: p.seat, name: p.name, remark: p.remark || '', alive: p.alive,
+    roleName: role.name, alignment: role.alignment, type: role.type, ability: role.ability, abilityUsed: !!p.abilityUsed,
+    skillLabel: sk.skill?.label || role.name, skillSupported: !!sk.supported, kind, todoText, given,
+    awaiting: awaiting ? { label: awaiting.label, stage: awaiting.stage || 'confirm', prompt: awaiting.prompt || '', seconds: awaiting.seconds || 0,
+      deadline: awaiting.deadline || 0, options: (awaiting.options || []).map(o => ({ id: o.id, seat: o.seat, name: o.name })) } : null,
+    derived: p.derived ? { neighborEvilCount: p.derived.neighborEvilCount, nearestEvil: p.derived.nearestEvil || null,
+      leftName: p.derived.leftName || '', rightName: p.derived.rightName || '' } : null
   };
 }
 
@@ -2038,7 +2266,9 @@ function stateSig(g) {
       g.dayState.speechEndsAt || '', g.dayState.freeEndsAt || ''].join('|'),
     a: (g.approvals || []).map(a => a.status).join(','), ap: (g.approvedLog || []).length,
     rec: g.record?.entries?.length || 0, sc: g.storytellerCards?.length || 0,
-    ev: g.evilChatOpen ? 1 : 0, ste: g.settings?.stCanViewEvilChat ? 1 : 0
+    ev: g.evilChatOpen ? 1 : 0, ste: g.settings?.stCanViewEvilChat ? 1 : 0,
+    se: [g.skillEvents?.length || 0, g.skillEvents?.[g.skillEvents.length - 1]?.id || ''].join(':'),
+    aw: g.night?.awaiting ? [g.night.awaiting.stage || 'confirm', g.night.awaiting.deadline || 0].join(':') : ''
   });
 }
 
@@ -2046,7 +2276,8 @@ module.exports = {
   listScripts, getScript, saveScript, validateScript, defaultSettings,
   assignRoles, createGame, createRoom, joinRoom, addBot, hashPin, updatePlayerMeta, removeWaitingPlayer, startGame,
   getGame, getPlayerView, getStorytellerView, beginNight, tickGame,
-  executeNightStep, submitNightAction, skipNightAction, nightAutoRun, finishNight,
+  executeNightStep, submitNightAction, skipNightAction, confirmNightAction, nightAutoRun, finishNight,
+  addSkillEvent, suggestReply, playerBriefing,
   startSpeechPhase, finishSpeech, speak, startNominationPhase, nominate, castVote, settleVote,
   executeNominee, finishNominations, endDay, usePublicAbility, askStoryteller, pushEvil, pushPublic, pushPrivate, persist,
   getKnowledge, searchKnowledge, RULES_KB, ROLE_INDEX, misinfo,

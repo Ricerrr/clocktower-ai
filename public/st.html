@@ -107,7 +107,21 @@
     </div>
   </header>
 
-  <div class="m-app" style="padding-bottom:calc(84px + env(safe-area-inset-bottom))">
+  <!-- 左上角悬浮小按钮：现在轮到谁（点击跳转）/ 玩家消息（右下角红点） -->
+  <div id="stFloatTools" class="st-float-tools">
+    <button id="stTurnBtn" class="st-float-btn" title="查看现在轮到谁，点击跳到该玩家">
+      <span>▶</span><small id="stTurnBtnLabel">轮次</small>
+    </button>
+    <button id="stMsgBtn" class="st-float-btn" title="玩家消息">
+      <span>✉</span><i id="stMsgDot" class="st-msg-dot hidden"></i>
+    </button>
+  </div>
+  <!-- 当前顺序悬浮窗 -->
+  <div id="turnFloat" class="turn-float hidden"></div>
+  <!-- 说书人技能/操作弹窗提醒 -->
+  <div id="stAlertStack" class="st-alert-stack"></div>
+
+  <div class="m-app" style="padding-top:48px;padding-bottom:calc(176px + env(safe-area-inset-bottom))">
     <!-- 左：私信与待核对 -->
     <section id="pageChat" class="m-page">
       <div class="chat-tabs">
@@ -123,8 +137,9 @@
         </div>
         <div class="row" style="margin:6px 0 0">
           <button id="dmAiDraft" class="btn btn-ghost btn-sm">AI 建议回复</button>
-          <span class="hint" style="margin:0">AI 只出草稿，你确认后才发送</span>
+          <span class="hint" style="margin:0">AI 只出短答，你确认后才发送</span>
         </div>
+        <div id="dmSuggestion" class="dm-suggest hidden"></div>
       </div>
       <div id="ctabApprove" class="chat-box hidden">
         <div id="approvalList"></div>
@@ -145,6 +160,12 @@
         <div class="m-card-head"><h2>当前流程</h2><span id="modeBadge" class="pill"></span></div>
         <div id="actionBar" class="action-bar"></div>
         <div id="nightInfo"></div>
+        <div id="skillFeed" class="skill-feed"></div>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-head"><h2>玩家一览 · 角色与技能</h2><span class="pill">点玩家看要给他什么</span></div>
+        <div id="playerDirectory" class="pdir"></div>
       </div>
 
       <div class="m-card">

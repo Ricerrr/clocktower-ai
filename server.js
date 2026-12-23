@@ -240,9 +240,12 @@ app.post('/api/games/:id/night/advance', wrap((req, res) => {
 app.post('/api/games/:id/night/action', wrap((req, res) => {
   const g = requireGame(req.params.id);
   const playerId = pid(g, req.body);
-  const r = req.body.skip ? E.skipNightAction(g, playerId) : E.submitNightAction(g, playerId, req.body.targetIds);
+  let r;
+  if (req.body.use) r = E.confirmNightAction(g, playerId); // 是否使用技能：选「是」→ 进入选目标阶段
+  else if (req.body.skip) r = E.skipNightAction(g, playerId); // 选「否」/放弃 → 直接跳过
+  else r = E.submitNightAction(g, playerId, req.body.targetIds);
   // 该玩家完成/放弃后，才自动轮到下一位玩家的技能提问
-  E.nightAutoRun(g);
+  if (!req.body.use) E.nightAutoRun(g);
   E.persist();
   ok(res, { result: r, view: E.getPlayerView(g, playerId) });
 }));
@@ -331,7 +334,9 @@ app.post('/api/games/:id/day/nominations/finish', wrap((req, res) => {
 
 app.post('/api/games/:id/day/public-ability', wrap((req, res) => {
   const g = requireGame(req.params.id);
-  const r = E.usePublicAbility(g, pid(g, req.body), req.body.targetId, req.body.declaration);
+  const who = pid(g, req.body);
+  const r = E.usePublicAbility(g, who, req.body.targetId, req.body.declaration);
+  E.addSkillEvent(g, { playerId: who, label: '公开能力', detail: r.text || req.body.declaration || '公开使用能力', needsST: true, auto: true });
   E.persist();
   ok(res, { result: r });
 }));
@@ -399,6 +404,10 @@ app.post('/api/games/:id/approvals/propose', wrap(async (req, res) => {
   if (!question) throw new Error('内容不能为空');
   const ai = await AI.answer({ gameId: g.id, playerId, isST: false, question });
   const item = E.proposeApproval(g, playerId, kind, question, ai.answer, { blocked: ai.blocked, reason: ai.reason, route: ai.route });
+  if (kind === 'ability') {
+    E.addSkillEvent(g, { playerId, label: '申请使用能力', detail: question, needsST: true, auto: false });
+    E.persist();
+  }
   ok(res, { approval: item });
 }));
 
@@ -407,6 +416,34 @@ app.post('/api/games/:id/approvals/decide', wrap((req, res) => {
   requireST(g, req.body.stKey);
   const item = E.decideApproval(g, req.body.approvalId, req.body.action, req.body.text);
   ok(res, { approval: item });
+}));
+
+// 说书人：某位玩家简报（角色/技能/要给他的信息/当前等待行动）
+app.get('/api/games/:id/st/brief/:playerId', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.query.key);
+  ok(res, { briefing: E.playerBriefing(g, req.params.playerId) });
+}));
+
+// 说书人：AI 建议回复（按当前实时对局给出短答，不长篇大论）
+app.post('/api/games/:id/st/suggest', wrap(async (req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.body.stKey);
+  const playerId = String(req.body.playerId || '');
+  if (!g.players.some(p => p.id === playerId)) throw new Error('玩家不存在');
+  let typed = String(req.body.question || '').trim();
+  if (!typed) {
+    const msgs = (g.messages.private[playerId] || []).filter(m => m.kind === 'ask');
+    typed = msgs.length ? String(msgs[msgs.length - 1].text || '') : '';
+  }
+  const s = E.suggestReply(g, playerId, typed);
+  if (s) return ok(res, { suggestion: s.text, route: s.route });
+  // 本地短答未命中时再退回 AI 控制台回答，并压缩成一句话
+  const ai = await AI.answer({ gameId: g.id, playerId: null, isST: true, question: typed });
+  const first = String(ai.answer || '').split('\n').map(x => x.replace(/^[·•\-\s]+/, '').trim()).filter(Boolean)
+    .find(x => !/^【说书人 AI/.test(x)) || '';
+  const suggestion = first.replace(/^【[^】]*】\s*/, '').slice(0, 80);
+  ok(res, { suggestion, route: ai.route || 'ai' });
 }));
 
 // 说书人直接私信玩家（实时对话，不经过 AI 草稿）
