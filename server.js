@@ -65,6 +65,7 @@ const pid = (g, body) => {
 // ---------------- 说书人密码登录（进入控制台 / 创建房间都必须先登录） ----------------
 const sessionOf = req => req.headers['x-st-session'] || (req.body && req.body.session) || (req.query && req.query.session) || '';
 function requireSTAuth(req) {
+  if (!AUTH.authRequired()) return; // 未启用密码保护时直接放行（打开 /st.html 免密进入）
   if (!AUTH.checkSession(sessionOf(req))) {
     const e = new Error('说书人控制台未登录或登录已过期，请先输入说书人密码');
     e.code = 'ST_AUTH';
@@ -114,7 +115,8 @@ app.get('/api/config', wrap((req, res) => ok(res, {
   host: HOST, port: PORT, lans: lanIPs(),
   visionEnabled: !!process.env.BOTC_VISION_API_KEY,
   llmEnabled: !!process.env.BOTC_LLM_API_KEY,
-  stPasswordProtected: true
+  stPasswordProtected: AUTH.authRequired(),
+  authRequired: AUTH.authRequired()
 })));
 
 app.post('/api/auth/st/login', wrap((req, res) => {
@@ -132,7 +134,10 @@ app.post('/api/auth/st/login', wrap((req, res) => {
   const s = AUTH.createSession();
   ok(res, { token: s.token, expiresAt: s.expiresAt });
 }));
-app.get('/api/auth/st/session', wrap((req, res) => ok(res, { valid: AUTH.checkSession(sessionOf(req)) })));
+app.get('/api/auth/st/session', wrap((req, res) => ok(res, {
+  valid: AUTH.authRequired() ? AUTH.checkSession(sessionOf(req)) : true,
+  authRequired: AUTH.authRequired()
+})));
 app.post('/api/auth/st/logout', wrap((req, res) => { AUTH.destroySession(sessionOf(req)); ok(res, { loggedOut: true }); }));
 app.post('/api/auth/st/password', wrap((req, res) => {
   requireSTAuth(req);
@@ -850,7 +855,11 @@ httpServer.listen(PORT, HOST, () => {
   console.log(`Clocktower AI Storyteller running at http://127.0.0.1:${PORT}`);
   for (const ip of lanIPs()) console.log(`LAN: http://${ip}:${PORT}/st.html  |  http://${ip}:${PORT}/player.html`);
   console.log('----------------------------------------');
-  console.log(`说书人控制台密码：${AUTH.getPassword()}${AUTH.usingEnvPassword() ? '（来自环境变量 BOTC_ST_PASSWORD）' : '（可在 data/auth.json 查看，登录后也可在页面修改）'}`);
+  if (AUTH.authRequired()) {
+    console.log(`说书人控制台密码：${AUTH.getPassword()}${AUTH.usingEnvPassword() ? '（来自环境变量 BOTC_ST_PASSWORD）' : '（可在 data/auth.json 查看，登录后也可在页面修改）'}`);
+  } else {
+    console.log('说书人密码保护：已关闭（打开 /st.html 直接进入，无需密码；设置 BOTC_REQUIRE_AUTH=1 可启用密码登录）');
+  }
   console.log(`机器人测试台：http://127.0.0.1:${PORT}/test.html`);
   console.log('----------------------------------------');
 });

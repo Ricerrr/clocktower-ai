@@ -460,6 +460,14 @@ function hashPin(roomId, pin) {
 function newPlayerToken() {
   return 'T' + rand(1e9).toString(36) + '_' + Date.now().toString(36).slice(-4);
 }
+// 玩家 id 必须局内唯一：同一毫秒内连续加入多个玩家/机器人时也不能重复（重复 id 会导致发到同一玩家、角色重复/缺角色）
+function newPlayerId(g) {
+  for (let i = 0; i < 50; i++) {
+    const id = 'P' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
+    if (!g || !g.players.some(p => p.id === id)) return id;
+  }
+  return 'P' + crypto.randomBytes(6).toString('hex');
+}
 /**
  * 玩家账号加入 / 登录：
  *  - 昵称 + 4-8 位数字密码是玩家在房间里的唯一账号；首次加入创建账号并落座，之后必须「同名 + 同密码」才能重新进入自己的座位
@@ -494,7 +502,7 @@ function joinRoom(g, { name, pin, token } = {}) {
   // 自动坐进最小的空位，之后说书人可以按现实圆桌重新排序/备注
   const taken = new Set(g.players.map(p => p.seat));
   let seat = 1; while (taken.has(seat)) seat++;
-  const id = 'P' + Date.now().toString(36) + rand(99).toString(36);
+  const id = newPlayerId(g);
   const tk = newPlayerToken();
   const p = {
     id, name: nm, remark: '', seat, isBot: false,
@@ -524,7 +532,7 @@ function addBot(g, opts = {}) {
   }
   const takenSeats = new Set(g.players.map(p => p.seat));
   let seat = 1; while (takenSeats.has(seat)) seat++;
-  const id = 'B' + Date.now().toString(36) + rand(99).toString(36);
+  const id = newPlayerId(g);
   const tk = newPlayerToken();
   const p = {
     id, name: nm, remark: '测试机器人', seat, isBot: true, pinHash: null,

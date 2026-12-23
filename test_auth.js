@@ -1,7 +1,14 @@
 'use strict';
 // 账号与权限测试：说书人密码登录、玩家座位账号（名字+数字密码）、令牌严格隔离、机器人添加与视角
+// 注意：说书人密码保护默认关闭；本测试会自己启动一台 BOTC_REQUIRE_AUTH=1 的独立服务（随机端口 + 独立数据目录）来验证密码保护
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'botc-auth-'));
+process.env.BOTC_DATA_DIR = TMP;
 const E = require('./engine');
-const AUTH = require('./auth');
 
 const assert = (c, m) => { if (!c) throw new Error('断言失败: ' + m); };
 let passed = 0;
@@ -77,8 +84,18 @@ function expectThrow(fn, re, msg) {
 }
 
 // ---------- HTTP：登录 / 房间 / 机器人 / 账号隔离 ----------
-const BASE = process.env.BOTC_BASE || 'http://127.0.0.1:3456';
-const OLD_PW = AUTH.getPassword();
+// 启动一台启用说书人密码保护的独立服务（默认服务免密，这里显式 BOTC_REQUIRE_AUTH=1 验证密码保护逻辑）
+const SRV_DIR = path.join(TMP, 'srv');
+const PORT = 3700 + Math.floor(Math.random() * 250);
+const BASE = process.env.BOTC_BASE || `http://127.0.0.1:${PORT}`;
+let child = null;
+if (!process.env.BOTC_BASE) {
+  child = spawn(process.execPath, ['server.js'], {
+    cwd: __dirname,
+    env: { ...process.env, PORT: String(PORT), BOTC_HOST: '127.0.0.1', BOTC_REQUIRE_AUTH: '1', BOTC_DATA_DIR: SRV_DIR },
+    stdio: 'ignore'
+  });
+}
 let SESSION = '';
 async function api(path, body, method, extraHeaders) {
   const headers = body ? { 'Content-Type': 'application/json' } : {};
@@ -100,6 +117,14 @@ async function api(path, body, method, extraHeaders) {
 const raw = (path, opts) => fetch(/^https?:/.test(path) ? path : BASE + path, opts);
 
 (async () => {
+  try {
+  let up = false;
+  for (let i = 0; i < 80; i++) {
+    try { const r = await fetch(BASE + '/api/config'); if (r.ok) { up = true; break; } } catch (e) {}
+    await sleep(100);
+  }
+  assert(up, '启用密码保护的测试服务应在 8 秒内启动');
+  const OLD_PW = JSON.parse(fs.readFileSync(path.join(SRV_DIR, 'auth.json'), 'utf8')).password;
   // 1) 说书人密码
   const cfg = await api('/api/config');
   assert(cfg.stPasswordProtected === true, '配置应声明说书人密码保护');
@@ -206,4 +231,9 @@ const raw = (path, opts) => fetch(/^https?:/.test(path) ? path : BASE + path, op
   ok('HTTP：修改说书人密码（校验原密码、旧会话失效、新密码生效、已恢复原密码）');
 
   console.log(`\n账号与权限测试全部通过：${passed} 项`);
+  } finally {
+    if (child) { try { child.kill(); } catch (e) {} }
+    await sleep(300);
+    try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
+  }
 })().catch(e => { console.error('\n测试失败：' + e.message + '\n' + (e.stack || '')); process.exit(1); });

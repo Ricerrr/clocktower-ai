@@ -1266,6 +1266,8 @@ function showLogin(msg) {
   setTimeout(() => { const el = $('stPw'); if (el) el.focus(); }, 60);
 }
 async function ensureStAuth() {
+  // 服务端未启用说书人密码保护（默认）：免密直接进入控制台
+  if (CONFIG && CONFIG.authRequired === false) return true;
   if (!state.session) return false;
   try { const j = await api('/api/auth/st/session'); if (j.valid) return true; } catch (e) {}
   state.session = ''; localStorage.removeItem('ct_st_session');
@@ -1274,6 +1276,8 @@ async function ensureStAuth() {
 async function bootMain() {
   loadReadState();
   if (EMBED) ['changePwBtn', 'stLogoutBtn', 'waitBack', 'backLobby'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
+  // 未启用密码保护时隐藏改密 / 退出登录按钮
+  if (CONFIG && CONFIG.authRequired === false) ['changePwBtn', 'stLogoutBtn'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
   $('lanInfo').textContent = `局域网：${shareBase()}`;
   const defaultId = state.scripts.find(s => s.id === 'trouble_brewing')?.id || state.scripts[0]?.id;
   if (defaultId && !state.selected) selectScript(defaultId);

@@ -5,6 +5,7 @@
 
 const T = {
   session: localStorage.getItem('ct_st_session') || '',
+  authOff: false,
   scripts: [], script: null, count: 5,
   gameId: localStorage.getItem('ct_test_room') || '',
   stKey: localStorage.getItem('ct_test_key') || '',
@@ -17,11 +18,12 @@ const $id = id => document.getElementById(id);
 function setText(id, text) { const el = $id(id); if (el && el.textContent !== text) el.textContent = text; }
 
 function setScreens() {
-  $id('tLogin').classList.toggle('hidden', !!T.session);
-  $id('tSetup').classList.toggle('hidden', !T.session || !!T.gameId);
-  $id('tGame').classList.toggle('hidden', !(T.session && T.gameId && T.stView));
-  setText('authState', T.session ? '说书人已登录' : '说书人未登录');
-  $id('logoutBtn').classList.toggle('hidden', !T.session);
+  const okAuth = !!T.session || T.authOff;
+  $id('tLogin').classList.toggle('hidden', okAuth);
+  $id('tSetup').classList.toggle('hidden', !okAuth || !!T.gameId);
+  $id('tGame').classList.toggle('hidden', !(okAuth && T.gameId && T.stView));
+  setText('authState', T.authOff ? '免密模式（未启用说书人密码）' : (T.session ? '说书人已登录' : '说书人未登录'));
+  $id('logoutBtn').classList.toggle('hidden', !T.session || T.authOff);
 }
 
 function showLogin(msg) {
@@ -35,6 +37,8 @@ function showLogin(msg) {
 
 /* ---------------- 登录 ---------------- */
 async function ensureAuth() {
+  // 服务端未启用说书人密码保护：免密直接进入测试台
+  if (CONFIG && CONFIG.authRequired === false) { T.authOff = true; return true; }
   if (!T.session) return false;
   try { const j = await api('/api/auth/st/session'); if (j.valid) return true; } catch (e) {}
   T.session = ''; localStorage.removeItem('ct_st_session');

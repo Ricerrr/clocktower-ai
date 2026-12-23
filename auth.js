@@ -44,6 +44,9 @@ function safeEqual(a, b) {
 }
 function getPassword() { return load().password; }
 function usingEnvPassword() { return !!process.env.BOTC_ST_PASSWORD; }
+// 是否启用说书人密码保护：默认关闭（打开 /st.html 直接进入控制台，无需密码）；
+// 设置环境变量 BOTC_REQUIRE_AUTH=1 可重新启用自己的密码登录
+function authRequired() { return process.env.BOTC_REQUIRE_AUTH === '1'; }
 function wasGeneratedNow() { load(); return generatedNow; }
 function checkPassword(pw) { return typeof pw === 'string' && pw.length > 0 && safeEqual(pw, load().password); }
 
@@ -80,4 +83,4 @@ function changePassword(oldPw, newPw) {
   return true;
 }
 
-module.exports = { AUTH_FILE, getPassword, wasGeneratedNow, usingEnvPassword, checkPassword, createSession, checkSession, destroySession, changePassword };
+module.exports = { AUTH_FILE, getPassword, wasGeneratedNow, usingEnvPassword, authRequired, checkPassword, createSession, checkSession, destroySession, changePassword };

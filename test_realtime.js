@@ -45,6 +45,28 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(`避免固定角色：连续同角色 ${repeats}/${total} 次`);
 }
 
+// ---------- 引擎：玩家 id 唯一性与角色完整性（同一毫秒连续加入多个机器人） ----------
+{
+  let badIds = 0, badRoles = 0, badReason = '';
+  for (let r = 0; r < 40; r++) {
+    const g = E.createRoom({ scriptId: 'trouble_brewing', playerCount: 7, roomName: '唯一性测试' });
+    for (let i = 0; i < 7; i++) E.addBot(g);
+    if (new Set(g.players.map(p => p.id)).size !== 7) badIds++;
+    E.startGame(g);
+    const roles = g.players.map(p => p.roleId);
+    const hasDemon = roles.some(id => g.script.characters[id]?.type === 'demon');
+    const hasMinion = roles.some(id => g.script.characters[id]?.type === 'minion');
+    if (new Set(roles).size !== roles.length || !hasDemon || !hasMinion) {
+      badRoles++;
+      if (!badReason) badReason = `roles=${roles.join(',')} demon=${hasDemon} minion=${hasMinion}`;
+    }
+    E.closeRoom(g);
+  }
+  assert(badIds === 0, `连续加入玩家 id 不应重复（${badIds}/40 局重复）`);
+  assert(badRoles === 0, `开局角色不应重复或缺失恶魔/爪牙（${badRoles}/40 局异常：${badReason}）`);
+  ok('角色完整性：同一毫秒连续加入不撞 id，40 局均无重复角色且恶魔/爪牙齐备');
+}
+
 // ---------- 引擎：本局总流程时间线 ----------
 {
   const g = E.createRoom({ scriptId: 'trouble_brewing', playerCount: 7, roomName: '流程测试' });
@@ -97,7 +119,7 @@ async function main() {
   const ST_PASSWORD = 'TestPass-1234';
   const child = spawn(process.execPath, ['server.js'], {
     cwd: __dirname,
-    env: { ...process.env, PORT: String(PORT), BOTC_HOST: '127.0.0.1', BOTC_DATA_DIR: path.join(TMP_DATA, 'srv'), BOTC_ST_PASSWORD: ST_PASSWORD },
+    env: { ...process.env, PORT: String(PORT), BOTC_HOST: '127.0.0.1', BOTC_DATA_DIR: path.join(TMP_DATA, 'srv'), BOTC_ST_PASSWORD: ST_PASSWORD, BOTC_REQUIRE_AUTH: '1' },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let srvLog = '';
