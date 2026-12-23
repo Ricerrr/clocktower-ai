@@ -1,16 +1,19 @@
 'use strict';
-// 被测试台以手机框内嵌（?embed=1&room=GID&key=STKEY）：房间来自地址栏，不读写浏览器里的说书人房间存档
+// 两种直达模式：
+// - embed=1：被测试台手机框内嵌，不读写浏览器里的房间存档、只走热刷新
+// - room=&key=：从测试台点「进入说书人端」独立打开该房间（走正常 SSE，不改写本机存档，多个房间可并存）
 const ST_QS = new URLSearchParams(location.search);
 const EMBED = ST_QS.has('embed');
+const SOLO = !EMBED && !!ST_QS.get('room') && !!ST_QS.get('key');
 const STRENGTHS = ['信息', '发言', '伪装', '搅局', '保护', '主动', '抗刀'];
 const state = {
   scripts: [], selected: null, count: 9,
-  gameId: EMBED ? (ST_QS.get('room') || '') : (localStorage.getItem('ct_st_game') || ''),
-  stKey: EMBED ? (ST_QS.get('key') || '') : (localStorage.getItem('ct_st_key') || ''),
+  gameId: EMBED || SOLO ? (ST_QS.get('room') || '') : (localStorage.getItem('ct_st_game') || ''),
+  stKey: EMBED || SOLO ? (ST_QS.get('key') || '') : (localStorage.getItem('ct_st_key') || ''),
   session: localStorage.getItem('ct_st_session') || '',
   view: null, roles: [],
   tab: 'grim', chatTab: 'dm', moreTab: 'sheet',
-  dmPlayer: localStorage.getItem('ct_st_dm') || '', dmSig: '', dmThreadsSig: '', dmAiBusy: false,
+  dmPlayer: (EMBED || SOLO) ? '' : (localStorage.getItem('ct_st_dm') || ''), dmSig: '', dmThreadsSig: '', dmAiBusy: false,
   statusSig: '', sheetSig: '', stream: null, streamOn: false, viewSig: '', hot: null, lastRefreshToast: 0
 };
 
@@ -86,7 +89,7 @@ $('createRoomBtn').onclick = async () => {
     });
     closeStream();
     state.gameId = j.gameId; state.stKey = j.stKey;
-    if (!EMBED) { localStorage.setItem('ct_st_game', j.gameId); localStorage.setItem('ct_st_key', j.stKey); }
+    if (!EMBED && !SOLO) { localStorage.setItem('ct_st_game', j.gameId); localStorage.setItem('ct_st_key', j.stKey); }
     state.dmPlayer = ''; state.dmSig = ''; state.dmThreadsSig = ''; state.statusSig = ''; state.sheetSig = '';
     applyView(j.view);
     startStream();
@@ -122,41 +125,60 @@ function renderWaiting() {
     $('copyInvite').onclick = () => copyText(link);
   }
 
-  // 保留正在输入的备注草稿
-  const drafts = {};
-  $('waitList').querySelectorAll('.wl-remark').forEach(el => { if (document.activeElement === el) drafts[el.dataset.pid] = el.value; });
+  // 玩家列表：内容没变不重建（避免每次轮询/别人的消息导致输入框失焦、页面闪动）
   const players = view.grimoire.slice().sort((a, b) => a.seat - b.seat);
-  $('waitList').innerHTML = players.map(p => {
+  const listSig = cap + '|' + players.map(p => {
     const pr = p.profile || {};
-    return `<div class="wl-row" data-pid="${esc(p.id)}">
-      <select class="input wl-seat" data-pid="${esc(p.id)}" aria-label="圆桌位置">${Array.from({ length: cap }, (_, i) => `<option value="${i + 1}" ${p.seat === i + 1 ? 'selected' : ''}>${i + 1} 号位</option>`).join('')}</select>
-      <div class="wl-mid">
-        <div class="wl-name" data-pid="${esc(p.id)}" title="点这里设置熟练度与个人特点">${esc(p.name)}
-          <span class="pill ${pr.level === 'newbie' ? 'gold' : ''}">${pr.level === 'newbie' ? '新人' : '老手'}</span>
-          ${p.remark ? `<small style="color:var(--muted);font-weight:400">备注：${esc(p.remark)}</small>` : ''}
+    return [p.id, p.name, p.seat, p.remark || '', pr.level || '', (pr.strengths || []).join('+'), pr.prefersEvil ? 1 : 0].join('/');
+  }).join('|');
+  const listBox = $('waitList');
+  if (listBox.dataset.sig !== listSig) {
+    // 保留正在输入的备注草稿与焦点
+    const active = document.activeElement && listBox.contains(document.activeElement) ? document.activeElement : null;
+    const activePid = active?.dataset.pid || '', activeCls = active?.className || '';
+    const selStart = active && 'selectionStart' in active ? active.selectionStart : null;
+    const drafts = {};
+    listBox.querySelectorAll('.wl-remark').forEach(el => { if (el.value !== (players.find(x => x.id === el.dataset.pid)?.remark || '')) drafts[el.dataset.pid] = el.value; });
+    listBox.dataset.sig = listSig;
+    listBox.innerHTML = players.map(p => {
+      const pr = p.profile || {};
+      return `<div class="wl-row" data-pid="${esc(p.id)}">
+        <select class="input wl-seat" data-pid="${esc(p.id)}" aria-label="圆桌位置">${Array.from({ length: cap }, (_, i) => `<option value="${i + 1}" ${p.seat === i + 1 ? 'selected' : ''}>${i + 1} 号位</option>`).join('')}</select>
+        <div class="wl-mid">
+          <div class="wl-name" data-pid="${esc(p.id)}" title="点这里设置熟练度与个人特点">${esc(p.name)}
+            <span class="pill ${pr.level === 'newbie' ? 'gold' : ''}">${pr.level === 'newbie' ? '新人' : '老手'}</span>
+            ${p.remark ? `<small style="color:var(--muted);font-weight:400">备注：${esc(p.remark)}</small>` : ''}
+          </div>
+          <input class="input wl-remark" data-pid="${esc(p.id)}" value="${esc(drafts[p.id] ?? p.remark ?? '')}" placeholder="说书人备注（如：阿杰 / 第一次玩）" maxlength="16">
         </div>
-        <input class="input wl-remark" data-pid="${esc(p.id)}" value="${esc(drafts[p.id] ?? p.remark ?? '')}" placeholder="说书人备注（如：阿杰 / 第一次玩）" maxlength="16">
-      </div>
-      <button class="wl-del" data-pid="${esc(p.id)}" aria-label="移出房间">×</button>
-    </div>`;
-  }).join('');
+        <button class="wl-del" data-pid="${esc(p.id)}" aria-label="移出房间">×</button>
+      </div>`;
+    }).join('');
+    listBox.querySelectorAll('.wl-seat').forEach(el => el.onchange = () => postPlayerMeta(el.dataset.pid, { seat: Number(el.value) }));
+    listBox.querySelectorAll('.wl-remark').forEach(el => el.onchange = () => postPlayerMeta(el.dataset.pid, { remark: el.value }));
+    listBox.querySelectorAll('.wl-name').forEach(el => el.onclick = () => openProfileModal(el.dataset.pid));
+    listBox.querySelectorAll('.wl-del').forEach(el => el.onclick = () => {
+      const p = view.grimoire.find(x => x.id === el.dataset.pid);
+      if (!p || !confirm(`把 ${p.name} 移出房间？`)) return;
+      api(`/api/games/${state.gameId}/lobby/remove`, 'POST', { stKey: state.stKey, playerId: p.id })
+        .then(j => { applyView(j.view); toast('已移出房间'); }).catch(e => toast(e.message));
+    });
+    if (activePid) {
+      const again = [...listBox.querySelectorAll('.wl-remark, .wl-seat')].find(el => el.dataset.pid === activePid && el.className.includes(activeCls.split(' ')[0]));
+      if (again) { again.focus(); if (selStart !== null && 'setSelectionRange' in again) { try { again.setSelectionRange(selStart, selStart); } catch (e) {} } }
+    }
+  }
   $('waitEmpty').textContent = players.length ? '' : '还没有人加入，把上面的链接 / 二维码发给玩家吧。';
 
   const occupied = new Map(players.map(p => [p.seat, p]));
-  $('waitSeats').innerHTML = Array.from({ length: cap }, (_, i) => {
-    const s = i + 1, p = occupied.get(s);
-    return `<span class="wait-seat-tag" style="${p ? 'border-style:solid;border-color:var(--gold);color:var(--gold)' : ''}">${s}号位 ${p ? esc(p.remark || p.name) : '空'}</span>`;
-  }).join('');
-
-  $('waitList').querySelectorAll('.wl-seat').forEach(el => el.onchange = () => postPlayerMeta(el.dataset.pid, { seat: Number(el.value) }));
-  $('waitList').querySelectorAll('.wl-remark').forEach(el => el.onchange = () => postPlayerMeta(el.dataset.pid, { remark: el.value }));
-  $('waitList').querySelectorAll('.wl-name').forEach(el => el.onclick = () => openProfileModal(el.dataset.pid));
-  $('waitList').querySelectorAll('.wl-del').forEach(el => el.onclick = () => {
-    const p = view.grimoire.find(x => x.id === el.dataset.pid);
-    if (!p || !confirm(`把 ${p.name} 移出房间？`)) return;
-    api(`/api/games/${state.gameId}/lobby/remove`, 'POST', { stKey: state.stKey, playerId: p.id })
-      .then(j => { applyView(j.view); toast('已移出房间'); }).catch(e => toast(e.message));
-  });
+  const seatSig = cap + '|' + players.map(p => `${p.seat}:${p.remark || p.name}`).join('|');
+  if ($('waitSeats').dataset.sig !== seatSig) {
+    $('waitSeats').dataset.sig = seatSig;
+    $('waitSeats').innerHTML = Array.from({ length: cap }, (_, i) => {
+      const s = i + 1, p = occupied.get(s);
+      return `<span class="wait-seat-tag" style="${p ? 'border-style:solid;border-color:var(--gold);color:var(--gold)' : ''}">${s}号位 ${p ? esc(p.remark || p.name) : '空'}</span>`;
+    }).join('');
+  }
 
   const can = !!ws.canStart;
   const btn = $('startGameBtn');
@@ -216,7 +238,7 @@ function exitRoom() {
   closeStream();
   state.gameId = ''; state.stKey = ''; state.view = null; state.viewSig = '';
   state.dmSig = ''; state.dmThreadsSig = ''; state.statusSig = ''; state.sheetSig = '';
-  if (!EMBED) { localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key'); }
+  if (!EMBED && !SOLO) { localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key'); }
   showScreen('lobby');
 }
 
@@ -385,8 +407,14 @@ function renderRoundTable() {
   if (!box) return;
   const ds = view.dayState || {};
   const spk = ds.mode === 'speech' ? (ds.speechOrder?.[ds.speechIndex] || null) : null;
+  const sig = JSON.stringify([
+    view.phase, view.day, view.round, spk,
+    (view.grimoire || []).map(p => [p.id, p.name, p.remark || '', p.seat, p.alive, p.roleName, p.alignment, p.displayedRoleName || '']),
+  ]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
   box.outerHTML = roundTable(view.grimoire, { showRole: true, showAlignment: true, size: 54, minHeight: 330, centerLabel: '城镇广场', speakerId: spk })
-    .replace('<div class="round-table"', '<div id="roundTable" class="round-table"');
+    .replace('<div class="round-table"', `<div id="roundTable" class="round-table" data-sig="${esc(sig)}"`);
   $('roundTable').querySelectorAll('.round-seat').forEach(el => { el.onclick = () => openSeatModal(el.dataset.seatId); });
 }
 function openSeatModal(playerId) {
@@ -429,8 +457,12 @@ function timerHTML({ title, sub, endsAt, total, cls }) {
 function renderTimerBar() {
   const view = state.view, ds = view.dayState || {}, el = $('timerBar');
   if (!el) return;
+  const sp = view.phase === 'day' && ds.mode === 'speech'
+    ? (view.grimoire || []).find(p => p.id === ds.speechOrder?.[ds.speechIndex]) : null;
+  const sig = [view.phase, ds.mode, ds.speechEndsAt || 0, ds.freeEndsAt || 0, sp?.id || '', sp?.seat || '', sp?.name || ''].join('|');
+  if (el.dataset.sig === sig) { tickTimers(); return; }
+  el.dataset.sig = sig;
   if (view.phase === 'day' && ds.mode === 'speech' && ds.speechEndsAt) {
-    const sp = (view.grimoire || []).find(p => p.id === ds.speechOrder?.[ds.speechIndex]);
     const sec = view.settings?.speechSeconds || 120;
     el.innerHTML = timerHTML({
       title: `${sp ? sp.seat + '号 ' + esc(sp.name) : '玩家'} 发言中`,
@@ -461,6 +493,16 @@ setInterval(tickTimers, 250);
 function renderActions() {
   const view = state.view, bar = $('actionBar');
   if (!bar) return;
+  const ds = view.dayState || {};
+  const actSig = JSON.stringify([
+    view.phase, view.day, view.round, view.winner, view.winnerReason, ds.mode, ds.speechIndex,
+    ds.freeEndsAt || 0, ds.currentNomination ? [ds.currentNomination.nomineeId, ds.currentNomination.settled, Object.keys(ds.currentNomination.votes || {}).length] : null,
+    ds.onBlock ? [ds.onBlock.nomineeId, ds.onBlock.votes] : null,
+    view.night?.stepIndex, view.night?.steps?.length || 0, view.night?.awaiting?.playerId || '',
+    (view.grimoire || []).filter(p => p.alive || p.ghostVote).length,
+  ]);
+  if (bar.dataset.sig === actSig) return;
+  bar.dataset.sig = actSig;
   let html = '';
   if (view.phase === 'ended') {
     html = `<span class="pill gold">${esc(view.winnerReason || '本局结束')}</span>`
@@ -515,6 +557,11 @@ function renderActions() {
 function renderNightInfo() {
   const view = state.view, el = $('nightInfo');
   if (!el) return;
+  const sig = JSON.stringify([view.phase, view.day, view.night?.stepIndex, view.night?.steps?.length || 0,
+    view.night?.awaiting ? [view.night.awaiting.playerId, view.night.awaiting.label] : null,
+    (view.night?.events || []).slice(-2), (view.storytellerCards || []).slice(-1)]);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
   if (view.phase === 'night') {
     const steps = (view.night.steps || []).map((s, i) => `<div class="st-step ${i < view.night.stepIndex ? 'done' : i === view.night.stepIndex ? 'now' : ''}">${i < view.night.stepIndex ? '✓' : i === view.night.stepIndex ? '▶' : '·'} ${esc(s.label)}</div>`).join('');
     let aw = '';
@@ -574,7 +621,7 @@ function renderDM() {
     $('dmThreads').querySelectorAll('.dm-chip').forEach(el => {
       el.onclick = () => {
         state.dmPlayer = el.dataset.pid;
-        if (!EMBED) localStorage.setItem('ct_st_dm', state.dmPlayer);
+        if (!EMBED && !SOLO) localStorage.setItem('ct_st_dm', state.dmPlayer);
         state.dmSig = ''; state.dmThreadsSig = '';
         renderDM(); $('dmInput').focus();
       };
@@ -729,8 +776,12 @@ function renderEvilMonitor() {
   if (!view) return;
   const toggle = $('evilViewToggle');
   if (toggle) toggle.checked = !!view.settings?.stCanViewEvilChat;
-  $('evilMonitor').innerHTML = view.evilChatVisible
-    ? (view.evilChatVisible.length ? view.evilChatVisible.map(m => `<div class="evil-msg"><b>${esc(m.name)}：</b>${esc(m.text)}</div>`).join('') : '<div class="hint">密语室暂无消息</div>')
+  const list = view.evilChatVisible || null;
+  const sig = [!!view.settings?.stCanViewEvilChat, view.evilChatOpen ? 1 : 0, list ? list.length + '|' + (list[list.length - 1]?.at || '') : 'hidden'].join('|');
+  if (state.evilSig === sig) return;
+  state.evilSig = sig;
+  $('evilMonitor').innerHTML = list
+    ? (list.length ? list.map(m => `<div class="evil-msg"><b>${esc(m.name)}：</b>${esc(m.text)}</div>`).join('') : '<div class="hint">密语室暂无消息</div>')
     : `<div class="hint">密语室${view.evilChatOpen ? '已开启' : '未开启'}。内容默认对说书人不可见，符合官方规则；需要线下核对时可打开上方开关。</div>`;
 }
 $('evilViewToggle').onchange = e => api(`/api/games/${state.gameId}/st/evil-visibility`, 'POST', { stKey: state.stKey, visible: e.target.checked })
@@ -813,7 +864,7 @@ async function bootMain() {
       startStream();
     } catch (e) {
       state.gameId = ''; state.stKey = ''; state.view = null;
-      if (!EMBED) { localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key'); }
+      if (!EMBED && !SOLO) { localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key'); }
       showScreen('lobby');
     }
   } else showScreen('lobby');

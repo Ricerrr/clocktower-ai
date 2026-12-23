@@ -183,12 +183,14 @@ const raw = (path, opts) => fetch(/^https?:/.test(path) ? path : BASE + path, op
 
   // 6) 测试网页
   const html = await (await raw(`${BASE}/test.html`)).text();
-  assert(html.includes('id="tLogin"') && html.includes('id="tAddBot"') && html.includes('id="tBots"') && html.includes('test.js'), '测试台页面应包含登录、添加机器人与机器人视角容器');
+  assert(html.includes('id="tLogin"') && html.includes('id="tAddBot"') && html.includes('id="tBots"') && html.includes('id="tOpenST"') && html.includes('target="_blank"') && html.includes('test.js'), '测试台页面应包含登录、添加机器人、玩家入口列表与打开说书人端链接');
+  const testJs = await (await raw(`${BASE}/test.js`)).text();
+  assert(testJs.includes('st.html?room=') && testJs.includes('player.html?room=') && !testJs.includes('iframe'), '测试台应通过链接跳转到真实端页面，而不是同屏内嵌 iframe 反复刷新');
   for (const p of ['/test.js', '/test.css']) {
     const r = await raw(BASE + p);
     assert(r.ok, `测试台资源 ${p} 应可访问`);
   }
-  ok('测试台页面 /test.html 与脚本样式可访问，含登录、添加机器人、机器人视角区域');
+  ok('测试台页面 /test.html 与脚本样式可访问，含登录、添加机器人、入口列表与跳转链接');
 
   // 7) 修改说书人密码（改完再改回，避免影响其他测试）
   try { await api('/api/auth/st/password', { oldPassword: 'wrong-old', newPassword: 'newpass123' }); assert(false, '原密码错误应失败'); }

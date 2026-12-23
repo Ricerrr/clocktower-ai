@@ -1,7 +1,7 @@
 'use strict';
-// 机器人测试台：说书人端与机器人端都直接内嵌真实的手机页面（/st.html 与 /player.html），
-// 展示、通知、操作逻辑与正常游戏完全一致；两端各自通过 SSE + 热刷新实时同步。
-// 本页只负责：创建测试房间、添加机器人、把每台机器人以独立令牌嵌进玩家手机框。
+// 机器人测试台：只做「房间入口列表」。
+// 点说书人端 / 任一机器人端 → 新标签页打开真实手机页面（st.html?room=&key= / player.html?room=&token=），
+// 页面本身走正常 SSE 实时同步；本页只定时校准控制条与入口列表，内容没变就不重绘、不闪。
 
 const T = {
   session: localStorage.getItem('ct_st_session') || '',
@@ -9,24 +9,24 @@ const T = {
   gameId: localStorage.getItem('ct_test_room') || '',
   stKey: localStorage.getItem('ct_test_key') || '',
   stView: null,
-  botFrames: {}, // botId -> { token, wrap, iframe }
+  entriesSig: '', headerSig: '', stLink: '',
   polling: false, pollingOn: false, auto: null
 };
 
 const $id = id => document.getElementById(id);
+function setText(id, text) { const el = $id(id); if (el && el.textContent !== text) el.textContent = text; }
 
 function setScreens() {
   $id('tLogin').classList.toggle('hidden', !!T.session);
   $id('tSetup').classList.toggle('hidden', !T.session || !!T.gameId);
   $id('tGame').classList.toggle('hidden', !(T.session && T.gameId && T.stView));
-  $id('authState').textContent = T.session ? '说书人已登录' : '说书人未登录';
+  setText('authState', T.session ? '说书人已登录' : '说书人未登录');
   $id('logoutBtn').classList.toggle('hidden', !T.session);
 }
 
 function showLogin(msg) {
   stopPolling();
-  teardownStage();
-  T.session = ''; T.stView = null;
+  T.session = ''; T.stView = null; T.entriesSig = ''; T.headerSig = '';
   localStorage.removeItem('ct_st_session');
   setScreens();
   $id('tLoginErr').textContent = msg || '';
@@ -48,7 +48,6 @@ $id('tLoginBtn').onclick = async () => {
     const j = await api('/api/auth/st/login', 'POST', { password: pw });
     T.session = j.token; localStorage.setItem('ct_st_session', j.token);
     $id('tPw').value = ''; $id('tLoginErr').textContent = '';
-    teardownStage(); // 让内嵌说书人手机页用新会话重新加载
     await enterApp();
   } catch (e) { $id('tLoginErr').textContent = e.message; }
   finally { btn.disabled = false; }
@@ -72,7 +71,7 @@ async function loadScripts() {
 function renderScript() {
   const s = T.script; if (!s) return;
   T.count = Math.min(s.maxPlayers, Math.max(s.minPlayers, T.count));
-  $id('tCount').textContent = T.count;
+  setText('tCount', String(T.count));
   $id('tMinus').disabled = T.count <= s.minPlayers;
   $id('tPlus').disabled = T.count >= s.maxPlayers;
   $id('tScriptHint').textContent = `${s.name}：适合 ${s.minPlayers}–${s.maxPlayers} 人（推荐 ${s.recommendedPlayers || '—'}），${Object.keys(s.characters || {}).length} 个角色。${s.description || ''}`;
@@ -94,11 +93,11 @@ $id('tCreate').onclick = async () => {
       scriptId: T.script.id, playerCount: T.count, roomName: $id('tRoomName').value.trim() || undefined
     });
     T.gameId = j.gameId; T.stKey = j.stKey; T.stView = j.view;
+    T.entriesSig = ''; T.headerSig = '';
     localStorage.setItem('ct_test_room', T.gameId); localStorage.setItem('ct_test_key', T.stKey);
-    teardownStage();
     enterGame();
     startPolling();
-    toast('测试房间已创建');
+    toast('测试房间已创建：点入口进入说书人端或各机器人端');
   } catch (e) {
     if (e.code === 'ST_AUTH') showLogin(e.message); else toast(e.message);
   } finally { btn.disabled = false; }
@@ -110,6 +109,7 @@ async function enterApp() {
     try {
       const j = await api(`/api/games/${T.gameId}/st?key=${encodeURIComponent(T.stKey)}`);
       T.stView = j.view;
+      T.entriesSig = ''; T.headerSig = '';
       enterGame(); startPolling(); return;
     } catch (e) {
       T.gameId = ''; T.stKey = ''; T.stView = null;
@@ -121,34 +121,24 @@ async function enterApp() {
   if (!$id('tLogin').classList.contains('hidden')) setTimeout(() => $id('tPw').focus(), 60);
 }
 
-/* ---------------- 双端手机页面（真实 /st.html + /player.html） ---------------- */
+/* ---------------- 房间入口（打开真实端页面） ---------------- */
 function enterGame() {
   setScreens();
-  mountStage();
   renderHeader();
-  syncBots();
-}
-
-function mountStage() {
-  const f = $id('stFrame'); if (!f || !T.gameId || !T.stKey) return;
-  const url = `st.html?embed=1&room=${encodeURIComponent(T.gameId)}&key=${encodeURIComponent(T.stKey)}`;
-  if (f.dataset.src !== url) { f.dataset.src = url; f.src = url; }
-}
-
-function teardownStage() {
-  const f = $id('stFrame');
-  if (f) { f.dataset.src = ''; f.src = 'about:blank'; }
-  Object.values(T.botFrames).forEach(x => x.wrap.remove());
-  T.botFrames = {};
-  if ($id('tBots')) $id('tBots').innerHTML = '';
+  renderEntries();
 }
 
 function renderHeader() {
   const view = T.stView; if (!view) return;
   const waiting = view.phase === 'waiting';
-  $id('tRoomTitle').textContent = view.roomName || '测试房间';
-  $id('tPhase').textContent = phaseLabel(view);
-  $id('tRoomMeta').textContent = `房间 ${view.id} · 第 ${view.round || 1} 局 · ${view.script?.name || ''}`;
+  const sig = [view.id, view.phase, view.day, view.round, view.winner || '', view.roomName || '',
+    view.script?.name || '', view.waiting?.canStart ? 1 : 0, view.waiting?.minPlayers ?? '',
+    (view.grimoire || []).length, waiting ? 1 : 0].join('|');
+  if (T.headerSig === sig) return;
+  T.headerSig = sig;
+  setText('tRoomTitle', view.roomName || '测试房间');
+  setText('tPhase', phaseLabel(view));
+  setText('tRoomMeta', `房间 ${view.id} · 第 ${view.round || 1} 局 · ${view.script?.name || ''}`);
   $id('tAddBot').classList.toggle('hidden', !waiting);
   $id('tFillBots').classList.toggle('hidden', !waiting);
   $id('tStart').classList.toggle('hidden', !waiting);
@@ -158,56 +148,66 @@ function renderHeader() {
     : '开始游戏';
 }
 
-// 为每个机器人挂一个真实的玩家端手机框（独立令牌，多个机器人互不串号）
-function syncBots() {
-  const view = T.stView, box = $id('tBots');
-  if (!view || !box) return;
-  const tokens = view.playerTokens || {};
-  const bots = (view.grimoire || []).filter(p => p.isBot).sort((a, b) => a.seat - b.seat);
-  const ids = new Set(bots.map(b => b.id));
-  // 已离开房间的机器人：移除手机框
-  for (const [id, f] of Object.entries(T.botFrames)) {
-    if (!ids.has(id)) { f.wrap.remove(); delete T.botFrames[id]; }
-  }
-  for (const b of bots) {
-    const token = tokens[b.id] || '';
-    let f = T.botFrames[b.id];
-    if (f && f.token !== token) { f.wrap.remove(); delete T.botFrames[b.id]; f = null; }
-    if (!f) {
-      const wrap = document.createElement('div');
-      wrap.className = 't-bot-frame';
-      wrap.dataset.bid = b.id;
-      wrap.dataset.seat = b.seat;
-      wrap.innerHTML = `<div class="t-bot-frame-head"><span class="t-bot-seat"></span><b class="t-bot-name"></b><span class="t-bot-remark"></span></div>
-        <div class="t-phone"><iframe class="t-frame" title="机器人玩家端"></iframe></div>`;
-      const iframe = wrap.querySelector('iframe');
-      iframe.src = token ? `player.html?embed=1&room=${encodeURIComponent(T.gameId)}&token=${encodeURIComponent(token)}` : 'about:blank';
-      box.appendChild(wrap);
-      f = T.botFrames[b.id] = { token, wrap, iframe };
-    }
-    f.wrap.dataset.seat = b.seat;
-    f.wrap.querySelector('.t-bot-seat').textContent = b.seat + '号';
-    f.wrap.querySelector('.t-bot-name').textContent = b.name;
-    f.wrap.querySelector('.t-bot-remark').textContent = b.remark && b.remark !== '测试机器人' ? '备注：' + b.remark : '';
-  }
-  // 按座号排序
-  [...box.children].sort((a, c) => Number(a.dataset.seat) - Number(c.dataset.seat)).forEach(el => box.appendChild(el));
-  $id('tBotsEmpty').classList.toggle('hidden', bots.length > 0);
+function stUrl(view) {
+  return `st.html?room=${encodeURIComponent(view.id)}&key=${encodeURIComponent(T.stKey)}`;
+}
+function playerUrl(view, token) {
+  return `player.html?room=${encodeURIComponent(view.id)}&token=${encodeURIComponent(token)}`;
+}
+function copyText(t) {
+  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(t).then(() => toast('已复制链接'), () => toast('复制失败，请手动复制'));
+  toast('复制失败，请手动复制');
 }
 
-/* ---------------- 房间轮询（只同步本页控制条与机器人列表；画面由手机页自己实时刷新） ---------------- */
+function renderEntries() {
+  const view = T.stView;
+  if (!view) return;
+  const players = (view.grimoire || []).slice().sort((a, b) => a.seat - b.seat);
+  const tokens = view.playerTokens || {};
+  const waiting = view.phase === 'waiting';
+  const stLink = stUrl(view);
+  const list = players.map(p => {
+    const token = tokens[p.id] || '';
+    return {
+      id: p.id, seat: p.seat, name: p.name, remark: p.remark || '', isBot: !!p.isBot,
+      alive: p.alive !== false, hasToken: !!token,
+      sub: `${p.isBot ? '机器人' : '真人玩家'} · ${waiting ? '已入座' : (p.alive === false ? '已死亡' : '存活')}${p.remark ? ' · 备注：' + p.remark : ''}`,
+      href: token ? playerUrl(view, token) : ''
+    };
+  });
+  const sig = JSON.stringify([view.id, view.phase, view.day, waiting, stLink, list]);
+  if (T.entriesSig === sig) return;
+  T.entriesSig = sig;
+  T.stLink = stLink;
+  const openST = $id('tOpenST');
+  if (openST.getAttribute('href') !== stLink) openST.setAttribute('href', stLink);
+  setText('tSTSub', waiting ? `等待中 · ${players.length}/${view.waiting?.capacity || '?'} 人已入座 · 邀请 / 排座 / 备注` : `魔典 / 私信 / 技能 · ${phaseLabel(view)}`);
+
+  const box = $id('tBots');
+  box.innerHTML = list.map(p => `<div class="t-bot-row ${p.alive ? '' : 'dead'}">
+      <span class="t-bot-seat">${p.seat}号</span>
+      <div class="t-bot-main">
+        <span class="t-bot-name">${esc(p.name)}${p.isBot ? ' <small style="color:var(--muted);font-weight:400">机器人</small>' : ''}</span>
+        <span class="t-bot-sub">${esc(p.sub)}</span>
+      </div>
+      ${p.href ? `<a class="btn btn-ghost btn-sm t-open" href="${esc(p.href)}" target="_blank" rel="noopener">打开玩家端 ↗</a>` : ''}
+    </div>`).join('');
+  $id('tBotsEmpty').classList.toggle('hidden', players.length > 0);
+}
+
+/* ---------------- 轻量校准：只同步控制条与入口列表，数据没变不重绘 ---------------- */
 async function refreshST() {
   if (!T.gameId || !T.stKey) return;
   try {
     const j = await api(`/api/games/${T.gameId}/st?key=${encodeURIComponent(T.stKey)}`);
     const wasHidden = $id('tGame').classList.contains('hidden');
     T.stView = j.view;
-    if (wasHidden && T.session) enterGame(); else { renderHeader(); syncBots(); }
+    if (wasHidden && T.session) enterGame(); else { renderHeader(); renderEntries(); }
   } catch (e) {
     if (e.code === 'ST_AUTH') { showLogin(e.message); return; }
     if (/房间不存在/.test(e.message)) {
-      stopPolling(); teardownStage();
-      T.gameId = ''; T.stKey = ''; T.stView = null;
+      stopPolling();
+      T.gameId = ''; T.stKey = ''; T.stView = null; T.entriesSig = ''; T.headerSig = '';
       localStorage.removeItem('ct_test_room'); localStorage.removeItem('ct_test_key');
       setScreens(); toast('房间已不存在，请重新创建');
     }
@@ -222,7 +222,7 @@ function startPolling() {
   stopPolling();
   T.pollingOn = true;
   tick();
-  T.auto = startAutoRefresh(tick, { intervalMs: 900 });
+  T.auto = startAutoRefresh(tick, { intervalMs: 1500 });
 }
 function stopPolling() {
   T.pollingOn = false;
@@ -234,7 +234,7 @@ $id('tAddBot').onclick = async () => {
   try {
     await api(`/api/games/${T.gameId}/bots`, 'POST', { stKey: T.stKey });
     await refreshST();
-    toast('已添加机器人（可在说书人端等待页改备注 / 换座号）');
+    toast('已添加机器人：点它的「打开玩家端」进入页面');
   } catch (e) { if (e.code === 'ST_AUTH') showLogin(e.message); else toast(e.message); }
 };
 $id('tFillBots').onclick = async () => {
@@ -257,17 +257,18 @@ $id('tStart').onclick = async () => {
   try {
     await api(`/api/games/${T.gameId}/start`, 'POST', { stKey: T.stKey });
     await refreshST();
-    toast('游戏已开始：说书人端与所有机器人端进入首夜');
+    toast('游戏已开始：点说书人端或机器人端查看各自页面');
   } catch (e) { if (e.code === 'ST_AUTH') showLogin(e.message); else toast(e.message); }
   finally { if (T.stView?.phase === 'waiting') btn.disabled = !T.stView?.waiting?.canStart; }
 };
 $id('tNewRoom').onclick = () => {
   if (!confirm('换一个房间？当前测试房间会留在后台（可再用房间号 + 说书人密钥打开）。')) return;
-  stopPolling(); teardownStage();
-  T.gameId = ''; T.stKey = ''; T.stView = null;
+  stopPolling();
+  T.gameId = ''; T.stKey = ''; T.stView = null; T.entriesSig = ''; T.headerSig = '';
   localStorage.removeItem('ct_test_room'); localStorage.removeItem('ct_test_key');
   setScreens(); renderScript();
 };
+$id('tCopyST').onclick = () => { if (T.stLink) copyText(new URL(T.stLink, location.href).href); };
 
 /* ---------------- 初始化 ---------------- */
 (async function init() {

@@ -12,7 +12,7 @@
 <header class="topbar">
   <div class="brand">
     <div class="brand-mark">✦</div>
-    <div><div class="brand-title">机器人测试台</div><div class="brand-sub">说书人端 + 机器人端 同屏同步 · 展示与逻辑和正常游戏完全一致</div></div>
+    <div><div class="brand-title">机器人测试台</div><div class="brand-sub">点开说书人端 / 每个机器人端的真实页面 · 各端独立标签页实时同步</div></div>
   </div>
   <div class="topbar-right">
     <span id="authState" class="pill">说书人未登录</span>
@@ -48,7 +48,7 @@
     <div id="tScriptHint" class="hint"></div>
   </section>
 
-  <!-- 双端同屏测试 -->
+  <!-- 测试房间入口列表 -->
   <section id="tGame" class="hidden">
     <div class="card t-ctl">
       <div class="t-gameinfo">
@@ -62,18 +62,34 @@
         <button id="tStart" class="btn btn-accent btn-sm">开始游戏</button>
         <button id="tNewRoom" class="btn btn-ghost btn-sm">换个房间</button>
       </div>
-      <p class="hint t-tip">左边是真实的 <b>说书人端</b>（和 <code>/st.html</code> 同一个手机页面）；右边每个手机框是一台真实的 <b>机器人玩家端</b>（和 <code>/player.html</code> 同一个手机页面，各自独立令牌）。两边展示、通知、操作与正常游戏一模一样，任意一边操作，另一边自动同步。</p>
+      <p class="hint t-tip">这里只是房间入口：点下方任意一个端，会在新标签页打开它的真实手机页面（和正常游戏用的页面、逻辑、通知完全一样）。说书人端与机器人端各自实时同步，不再同屏套壳刷新，你可以像真人一样点进去操作、只看你想看的那一端。</p>
     </div>
 
-    <div class="t-stage">
-      <div class="t-col st">
-        <div class="t-col-head"><b>说书人端</b><span class="hint">手机布局 · 私信 / 魔典 / 技能</span></div>
-        <div class="t-phone st"><iframe id="stFrame" class="t-frame" title="说书人端"></iframe></div>
+    <div class="t-entry-grid">
+      <div class="card t-entry st">
+        <div class="t-entry-head">
+          <div class="t-entry-ico">🎭</div>
+          <div class="t-entry-info">
+            <b>说书人端</b>
+            <span id="tSTSub" class="hint">魔典 / 私信 / 技能 · 仅说书人密码可见</span>
+          </div>
+        </div>
+        <div class="row" style="margin:0">
+          <a id="tOpenST" class="btn btn-accent" target="_blank" rel="noopener" href="#">打开说书人端 ↗</a>
+          <button id="tCopyST" class="btn btn-ghost btn-sm">复制链接</button>
+        </div>
       </div>
-      <div class="t-col bots">
-        <div class="t-col-head"><b>机器人端</b><span class="hint">每台 = 一名机器人作为真实玩家的手机页面（聊天 / 圆桌 / 板子）</span></div>
+
+      <div class="card t-entry bots">
+        <div class="t-entry-head">
+          <div class="t-entry-ico">🤖</div>
+          <div class="t-entry-info">
+            <b>玩家端入口</b>
+            <span class="hint">每个机器人 / 玩家都有独立令牌，点进去就是他自己看到的手机页面</span>
+          </div>
+        </div>
         <div id="tBots" class="t-bots"></div>
-        <div id="tBotsEmpty" class="t-empty">还没有机器人：点上方「+ 添加机器人」或「机器人补满空位」，它们会以真实玩家手机页面的形式出现在这里。</div>
+        <div id="tBotsEmpty" class="t-empty">还没有机器人：点上方「+ 添加机器人」或「机器人补满空位」，然后点对应入口进入他的页面。</div>
       </div>
     </div>
   </section>

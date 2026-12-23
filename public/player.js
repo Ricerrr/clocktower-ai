@@ -1,7 +1,11 @@
 'use strict';
-// 被测试台以手机框内嵌（?embed=1&room=GID&token=...）：只用地址栏里的座位令牌，不读写本机玩家存档，多个机器人互不串号
+// 三种打开方式：
+// - 普通邀请链接：本机存档登录
+// - ?embed=1&room=GID&token=...：测试台手机框内嵌，只用地址栏令牌、不读写本机存档、只走热刷新
+// - ?room=GID&token=...：从测试台点某个玩家独立打开该座位（正常页面 + SSE 实时同步，不改写本机存档，多标签不串号）
 const PL_QS = new URLSearchParams(location.search);
 const EMBED = PL_QS.has('embed');
+const SOLO = !EMBED && !!PL_QS.get('room') && !!PL_QS.get('token');
 const state = {
   gameId: '', playerId: '', seat: 0, token: '', view: null, script: null, scriptId: '',
   tab: 'table', chatTab: 'public',
@@ -95,12 +99,15 @@ function renderWaiting() {
   $('waitingTitle').textContent = `等待说书人开始（${view.players.length}/${cap}）`;
   $('waitingSub').textContent = `你已入座 ${view.me.seat} 号位 · 本板 ${view.script.name}（${ws.minPlayers || view.script.minPlayers}-${ws.maxPlayers || view.script.maxPlayers} 人）`;
   const box = $('waitRoundTable');
-  box.outerHTML = roundTable(view.players, { selfId: state.playerId, size: 54, minHeight: 320, selected: state.playerId, centerLabel: '等待开始' })
-    .replace('<div class="round-table"', '<div id="waitRoundTable" class="round-table"');
-  $('waitRoundTable').querySelectorAll('.round-seat').forEach(el => {
-    const p = (view.players || []).find(x => x.id === el.dataset.seatId);
-    el.onclick = () => toast(p ? `${p.seat}号 ${p.name}${p.id === state.playerId ? '（你）' : ''}` : '');
-  });
+  const rSig = JSON.stringify(['w', view.id, view.players.map(p => [p.id, p.name, p.seat])]);
+  if (box.dataset.sig !== rSig) {
+    box.outerHTML = roundTable(view.players, { selfId: state.playerId, size: 54, minHeight: 320, selected: state.playerId, centerLabel: '等待开始' })
+      .replace('<div class="round-table"', `<div id="waitRoundTable" class="round-table" data-sig="${esc(rSig)}"`);
+    $('waitRoundTable').querySelectorAll('.round-seat').forEach(el => {
+      const p = (view.players || []).find(x => x.id === el.dataset.seatId);
+      el.onclick = () => toast(p ? `${p.seat}号 ${p.name}${p.id === state.playerId ? '（你）' : ''}` : '');
+    });
+  }
 }
 $('waitSheetBtn').onclick = async () => {
   try {
@@ -118,6 +125,9 @@ function renderMyRole() {
   const view = state.view, me = view.me;
   if (!me || !me.role) return;
   const evil = me.status.isEvil;
+  const sig = [me.role.id, me.role.name, me.seat, me.name, me.alive, evil, JSON.stringify(me.statusList || [])].join('|');
+  if (state.roleSig === sig) return;
+  state.roleSig = sig;
   const pills = (me.statusList || []).map(s => `<span class="status-pill ${s.key === 'dead' ? 'dead' : s.key === 'master' ? 'bad' : ''}">${esc(s.label)}</span>`).join('');
   const compact = $('myRoleCompact');
   compact.className = 'my-role-compact' + (evil ? ' evil' : '');
@@ -163,9 +173,13 @@ function renderRoundTable() {
   const ds = view.dayState || {};
   const speakerId = ds.mode === 'speech' ? ds.currentSpeakerId : null;
   const box = $('roundTable');
+  const sig = JSON.stringify(['g', view.phase, view.day, view.round, speakerId,
+    (view.players || []).map(p => [p.id, p.name, p.seat, p.alive, p.speaking])]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
   box.outerHTML = roundTable(view.players, { selfId: state.playerId, size: 54, minHeight: 320,
     selected: state.playerId, speakerId, centerLabel: '城镇广场' })
-    .replace('<div class="round-table"', '<div id="roundTable" class="round-table"');
+    .replace('<div class="round-table"', `<div id="roundTable" class="round-table" data-sig="${esc(sig)}"`);
   $('roundTable').querySelectorAll('.round-seat').forEach(el => {
     el.onclick = () => {
       const id = el.dataset.seatId;
@@ -279,6 +293,10 @@ function renderNightAction() {
 function renderTimerBar() {
   const view = state.view, ds = view.dayState || {}, el = $('timerBar');
   if (!el) return;
+  const sp = view.phase === 'day' && ds.mode === 'speech' ? (view.players || []).find(p => p.id === ds.currentSpeakerId) : null;
+  const sig = [view.phase, ds.mode, ds.speechEndsAt || 0, ds.freeEndsAt || 0, sp?.id || '', sp?.seat || '', sp?.name || '', ds.currentSpeakerId === state.playerId ? 1 : 0].join('|');
+  if (el.dataset.sig === sig) { tickTimers(); return; }
+  el.dataset.sig = sig;
   if (view.phase === 'day' && ds.mode === 'speech' && ds.speechEndsAt) {
     const sp = (view.players || []).find(p => p.id === ds.currentSpeakerId);
     const mine = ds.currentSpeakerId === state.playerId;
@@ -296,7 +314,17 @@ function renderTimerBar() {
 }
 function renderActions() {
   const view = state.view, bar = $('actionBar');
+  if (!bar) return;
   const m = view.me, ds = view.dayState || {};
+  const cn = ds.currentNomination;
+  const block = ds.onBlock;
+  const actSig = JSON.stringify([view.phase, view.day, view.round, view.winner, view.winnerReason,
+    ds.mode, ds.currentSpeakerId, ds.speechSeconds, ds.tieFloor,
+    cn ? [cn.nominatorId, cn.nomineeId, (cn.votedIds || []).join(',')] : null,
+    block ? [block.nomineeId, block.votes] : null,
+    m.id, m.alive, m.ghostVote, m.status?.abilityUsed, m.publicAbility?.action || '', m.publicAbility?.trigger || '']);
+  if (bar.dataset.sig === actSig) return;
+  bar.dataset.sig = actSig;
   if (view.phase === 'ended') {
     bar.innerHTML = `<div class="vote-card" style="border-color:var(--gold);background:rgba(217,177,106,.08)">
       <div class="vote-title" style="color:var(--gold)">${view.winner === 'good' ? '善良阵营胜利' : '邪恶阵营胜利'}</div>
@@ -316,7 +344,6 @@ function renderActions() {
       (m.publicAbility.action === 'gossip' || !m.status.abilityUsed)) {
     html += `<div class="player-actions"><button class="btn btn-danger btn-sm" id="pubAbility">公开使用：${esc(m.publicAbility.action || '能力')}</button></div>`;
   }
-  const cn = ds.currentNomination;
   if (cn) {
     const nom = (view.players || []).find(p => p.id === cn.nominatorId);
     const tgt = (view.players || []).find(p => p.id === cn.nomineeId);
@@ -338,7 +365,6 @@ function renderActions() {
         <div class="vote-note">你已死亡且幽灵票用完，无法投票。</div></div>`;
     }
   } else if (ds.mode === 'nomination') {
-    const block = ds.onBlock;
     const bn = block ? (view.players || []).find(p => p.id === block.nomineeId) : null;
     html += `<div class="vote-card" style="border-color:var(--border);background:var(--surface)">
       <div class="vote-title">提名阶段</div>
@@ -505,7 +531,7 @@ function stopPolling() {
 function kickToLogin(msg) {
   closeStream(); stopPolling();
   state.token = ''; state.view = null; state.viewSig = ''; state.playerId = '';
-  if (!EMBED) { localStorage.removeItem('ct_player_token'); localStorage.removeItem('ct_player_id'); }
+  if (!EMBED && !SOLO) { localStorage.removeItem('ct_player_token'); localStorage.removeItem('ct_player_id'); }
   showScreen('join');
   $('inRoom').value = state.gameId || '';
   $('inName').value = EMBED ? '' : (localStorage.getItem('ct_player_name') || '');
@@ -585,7 +611,7 @@ async function enterRoom(room, name, token, pin) {
   state.gameId = room; state.playerId = r.playerId; state.seat = r.seat; state.token = r.token;
   state.round = 0; state.view = null; state.viewSig = ''; state.script = null; state.scriptId = '';
   resetLocalCaches();
-  if (!EMBED) {
+  if (!EMBED && !SOLO) {
     localStorage.setItem('ct_player_room', room);
     localStorage.setItem('ct_player_id', r.playerId);
     localStorage.setItem('ct_player_token', r.token);
