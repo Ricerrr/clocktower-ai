@@ -87,19 +87,29 @@ const ok = msg => console.log('  ✓ ' + msg);
   assert(pvA.privateMessages.some(m => m.text.includes('你 →') && m.text.includes('悄悄话')), '发起方应看到私聊');
   assert(pvB.privateMessages.some(m => m.text.includes('→ 你：') && m.text.includes('悄悄话')), '接收方应看到私聊');
   assert(!pvC.privateMessages.some(m => m.text.includes('悄悄话')), '第三方绝不可见他人私聊');
-  ok('公聊 / 定向私聊 / 第三方隔离通过');
+  assert(pvA.storyMessages && !pvA.storyMessages.some(m => m.kind === 'whisper'), '玩家悄悄话不应混入「与说书人对话」');
+  assert(pvA.whispers?.some(m => m.text.includes('悄悄话')), '玩家私信应单独列出');
+  const svThreads0 = (await api(`/api/games/${gid}/st?key=${encodeURIComponent(stKey)}`)).view.privateThreads;
+  assert(Array.isArray(svThreads0) && svThreads0.length === 8, '说书人应看到全部玩家的私信会话');
+  assert(!svThreads0.some(t => t.messages.some(m => m.text.includes('悄悄话'))), '说书人私信面板不应包含玩家之间的悄悄话');
+  ok('公聊 / 定向私聊 / 第三方隔离 + 与说书人对话分流通过');
 
   // 8. AI 草稿 → 真人说书人核对 → 确认发送
   const askRes = await api(`/api/games/${gid}/ai/ask`, { ...P(p1.id), question: '我的角色是什么？' });
   assert(askRes.pending === true && askRes.approval?.status === 'pending', '玩家提问须进入审批队列而非直接发送');
   const before = (await api(`/api/games/${gid}/player/${p1.id}?token=${encodeURIComponent(p1.token)}`)).view;
   assert(!before.privateMessages.some(m => m.kind === 'answer'), '说书人确认前玩家不得收到答案');
+  assert(before.storyMessages.some(m => m.kind === 'ask' && m.text.includes('我的角色是什么')), '玩家应能在对话里看到自己发出的提问');
+  assert(before.pendingAsk === true, '等待核对期间应标记待回复');
+  const stThread1 = (await api(`/api/games/${gid}/st?key=${encodeURIComponent(stKey)}`)).view.privateThreads.find(t => t.playerId === p1.id);
+  assert(stThread1.pending === true && stThread1.messages.some(m => m.kind === 'ask' && m.text.includes('我的角色是什么')), '说书人私信面板应收到玩家提问并标记待回复');
   const approved = await api(`/api/games/${gid}/approvals/decide`, {
     ...authST, approvalId: askRes.approval.id, action: 'edit', text: '【说书人核定】你的角色是「' + pv1.me.role.name + '」。'
   });
   assert(approved.approval.status === 'approved', '说书人应可编辑并确认');
   const after = (await api(`/api/games/${gid}/player/${p1.id}?token=${encodeURIComponent(p1.token)}`)).view;
   assert(after.privateMessages.some(m => m.kind === 'answer' && m.text.includes('说书人核定')), '确认后玩家才收到最终答案');
+  assert(after.pendingAsk === false, '确认发送后不再显示等待中');
   ok('AI 草稿 → 真人核对编辑 → 确认发送流程通过');
 
   // 9. 能力申请审批流 + 驳回
@@ -109,6 +119,27 @@ const ok = msg => console.log('  ✓ ' + msg);
   assert(rej.approval.status === 'rejected', '说书人应可驳回');
   ok('能力申请与驳回流程通过');
 
+  // 9.5 说书人直接私信玩家（实时对话）
+  const ask2 = await api(`/api/games/${gid}/ai/ask`, { ...P(p2.id), question: '我今晚能投谁？' });
+  assert(ask2.pending === true, '玩家提问应进入待核对');
+  const stvBefore = (await api(`/api/games/${gid}/st?key=${encodeURIComponent(stKey)}`)).view;
+  assert(stvBefore.privateThreads.find(t => t.playerId === p2.id).pending === true, '说书人私信列表应标记待回复');
+  const reply = await api(`/api/games/${gid}/st/reply`, { ...authST, playerId: p2.id, text: '可以投任意存活玩家，也可以不投票。' });
+  assert(reply.result.resolvedPending === 1, '说书人直接回复应自动结清该玩家的待核对提问');
+  const pv2After = (await api(`/api/games/${gid}/player/${p2.id}?token=${encodeURIComponent(p2.token)}`)).view;
+  assert(pv2After.storyMessages.some(m => m.kind === 'storyteller' && m.text.includes('可以投任意存活玩家')), '玩家应收到说书人直接回复');
+  assert(pv2After.pendingAsk === false, '直接回复后不再显示等待中');
+  const stvAfter = (await api(`/api/games/${gid}/st?key=${encodeURIComponent(stKey)}`)).view;
+  assert(stvAfter.approvals.find(a => a.id === ask2.approval.id).status === 'answered', '待核对队列中该提问应自动结清');
+  assert(stvAfter.privateThreads.find(t => t.playerId === p2.id).messages.some(m => m.kind === 'storyteller' && m.text.includes('可以投任意存活玩家')), '说书人私信面板应显示自己的回复');
+  let blockedReply = false;
+  try { await api(`/api/games/${gid}/st/reply`, { ...P(p2.id), playerId: p2.id, text: '冒充说书人' }); } catch (e) { blockedReply = true; }
+  assert(blockedReply, '无说书人密钥不得调用直接回复接口');
+  let emptyReply = false;
+  try { await api(`/api/games/${gid}/st/reply`, { ...authST, playerId: p2.id, text: '   ' }); } catch (e) { emptyReply = true; }
+  assert(emptyReply, '说书人回复不能为空');
+  ok('说书人直接私信：实时送达、待回复标记、自动结清待核对、权限校验通过');
+
   // 10. 邪恶密语室展示与说书人可见开关
   const evil = sv.grimoire.find(x => x.alignment === 'evil');
   const evilP = P(evil.id);
@@ -116,13 +147,27 @@ const ok = msg => console.log('  ✓ ' + msg);
   await api(`/api/games/${gid}/evil-chat`, { ...evilP, text: '队友，今晚我们刀谁？' });
   const evilView = (await api(`/api/games/${gid}/player/${evil.id}?token=${encodeURIComponent(evilP.token)}`)).view;
   assert(evilView.evilChat?.some(m => m.text.includes('刀谁')), '邪恶方应看到密语室消息');
+  const otherEvil = sv.grimoire.find(x => x.alignment === 'evil' && x.id !== evil.id);
+  if (otherEvil) {
+    await api(`/api/games/${gid}/evil-chat`, { ...P(otherEvil.id), text: '我被你刀？反过来刀你。' });
+    const ev2 = (await api(`/api/games/${gid}/player/${evil.id}?token=${encodeURIComponent(evilP.token)}`)).view;
+    assert(ev2.evilChat?.some(m => m.playerId === otherEvil.id && m.text.includes('反过来')), '其他邪恶队友的消息应对全体邪恶可见');
+  }
+  let goodRejected = false;
+  try { await api(`/api/games/${gid}/evil-chat`, { ...P(p1.id), text: '好人试图偷听' }); } catch (e) { goodRejected = true; }
+  assert(goodRejected, '善良阵营不得进入密语室');
+  let emptyEvil = false;
+  try { await api(`/api/games/${gid}/evil-chat`, { ...evilP, text: '   ' }); } catch (e) { emptyEvil = true; }
+  assert(emptyEvil, '密语室空消息应被拒绝');
+  const goodView10 = (await api(`/api/games/${gid}/player/${p1.id}?token=${encodeURIComponent(p1.token)}`)).view;
+  assert(goodView10.evilChat === null, '善良玩家视图不得包含密语室');
   const stHidden = (await api(`/api/games/${gid}/st?key=${encodeURIComponent(stKey)}`)).view;
   assert(stHidden.evilChatVisible === null, '默认说书人看不到密语');
   await api(`/api/games/${gid}/st/evil-visibility`, { ...authST, visible: true });
   const stShown = (await api(`/api/games/${gid}/st?key=${encodeURIComponent(stKey)}`)).view;
   assert(stShown.evilChatVisible.some(m => m.text.includes('刀谁')), '打开开关后说书人可见密语');
   await api(`/api/games/${gid}/st/evil-visibility`, { ...authST, visible: false });
-  ok('邪恶密语室展示 + 说书人默认隐藏 / 可选查看通过');
+  ok('邪恶密语室：队友互通、非邪恶拒绝、空消息拒绝、说书人默认隐藏 / 可选查看通过');
 
   // 11. 板子照片文本 / JSON 解析接口
   const parsed = await api('/api/script/parse', { text: '洗菜人、 Librarian、厨师、投毒者、小恶魔、圣女、猎手、和尚' });

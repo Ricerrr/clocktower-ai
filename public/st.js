@@ -4,27 +4,22 @@ const state = {
   scripts: [], selected: null, setupPlayers: [],
   gameId: localStorage.getItem('ct_st_game') || '',
   stKey: localStorage.getItem('ct_st_key') || '',
-  view: null, roles: [], pollTimer: null, seenDawn: ''
+  view: null, roles: [], pollTimer: null, seenDawn: '',
+  dmPlayer: localStorage.getItem('ct_st_dm') || '', dmSig: ''
 };
 
 function difficultyDots(level) {
   return `<span class="diff-dots">${[1,2,3,4,5].map(i => `<i class="${i <= level ? 'on' : ''}"></i>`).join('')}</span>`;
 }
+function stars(level) {
+  const n = Math.max(1, Math.min(5, Number(level) || 1));
+  return '★'.repeat(n) + '☆'.repeat(5 - n);
+}
 function renderScripts() {
   $('scriptCount').textContent = `${state.scripts.length} 个板子`;
-  $('scriptGrid').innerHTML = state.scripts.map(s => `
-    <div class="script-card ${state.selected?.id === s.id ? 'active' : ''}" data-id="${s.id}">
-      <div class="sc-top"><div class="sc-name">${esc(s.name)}</div>${difficultyDots(s.difficultyLevel)}</div>
-      <div class="sc-en">${esc(s.en || '')} · ${esc(s.difficultyLabel || s.difficulty)}</div>
-      <div class="sc-meta">
-        <span class="pill">适合 ${s.minPlayers}–${s.maxPlayers} 人</span>
-        <span class="pill gold">推荐 ${esc(s.recommendedPlayers)}</span>
-        <span class="pill">${s.characters} 角色</span>
-      </div>
-      <div class="sc-desc">${esc(s.description || '')}</div>
-      <div class="sc-desc" style="margin-top:5px;color:var(--gold)">${esc(s.source || '')} · ${esc(s.category || '')}</div>
-    </div>`).join('');
-  $('scriptGrid').querySelectorAll('.script-card').forEach(el => el.onclick = () => selectScript(el.dataset.id));
+  $('scriptSelect').innerHTML = state.scripts.map(s =>
+    `<option value="${esc(s.id)}">${stars(s.difficultyLevel)} ${esc(s.name)} · 适合 ${s.minPlayers}–${s.maxPlayers} 人（推荐 ${esc(s.recommendedPlayers)}）</option>`).join('');
+  if (state.selected) $('scriptSelect').value = state.selected.id;
 }
 function selectScript(id) {
   const s = state.scripts.find(x => x.id === id);
@@ -35,9 +30,17 @@ function selectScript(id) {
   n = Math.min(s.maxPlayers, Math.max(s.minPlayers, n));
   $('playerCount').min = s.minPlayers; $('playerCount').max = s.maxPlayers; $('playerCount').value = n;
   $('roomName').value = $('roomName').value || `${s.name} · 圆桌局`;
-  $('selectedScriptInfo').innerHTML = `<b style="color:var(--gold)">${esc(s.name)}</b> · ${esc(s.difficultyLabel)} · 适合 ${s.minPlayers}–${s.maxPlayers} 人，推荐 ${esc(s.recommendedPlayers)} · ${esc(s.source || '')}`;
+  $('selectedScriptInfo').innerHTML = `
+    <div class="sb-top"><b>${esc(s.name)}</b>${difficultyDots(s.difficultyLevel)}<span class="pill">${esc(s.difficultyLabel || '')}</span></div>
+    <div class="sb-meta"><span class="pill">适合 ${s.minPlayers}–${s.maxPlayers} 人</span><span class="pill gold">推荐 ${esc(s.recommendedPlayers)}</span><span class="pill">${s.characters} 个角色</span></div>
+    <div class="hint" style="margin:5px 0 0">${esc(s.description || '')}<br>${esc(s.source || '')}${s.category ? ' · ' + esc(s.category) : ''}</div>`;
   generateSetupPlayers();
   renderScripts();
+}
+function traitSummary(p) {
+  const parts = (p.profile.strengths || []).slice();
+  if (p.profile.prefersEvil) parts.push('想玩邪恶');
+  return parts.length ? `特点：${parts.join('·')}` : '特点：未设置';
 }
 function generateSetupPlayers() {
   const n = Math.min(Number($('playerCount').value) || 9, 15);
@@ -50,21 +53,48 @@ function generateSetupPlayers() {
 }
 function renderSetupPlayers() {
   $('setupPlayers').innerHTML = state.setupPlayers.map((p, i) => `
-    <div class="seat-link" style="flex-direction:column;align-items:stretch;gap:4px">
-      <div class="row" style="margin:0"><span class="pill gold">${i + 1}</span>
-        <input class="input pname" data-i="${i}" value="${esc(p.name)}" style="padding:4px 6px">
-        <select class="input plevel" data-i="${i}" style="width:70px;padding:4px"><option value="newbie" ${p.profile.level==='newbie'?'selected':''}>新人</option><option value="veteran" ${p.profile.level==='veteran'?'selected':''}>老手</option></select>
-      </div>
-      <div class="row" style="margin:0;gap:3px">${STRENGTHS.map(t => `<span class="pill pt"` + ` data-i="${i}" data-t="${t}" style="cursor:pointer;${p.profile.strengths.includes(t)?'border-color:var(--gold);color:var(--gold)':''}">${t}</span>`).join('')}</div>
+    <div class="player-line">
+      <span class="pill gold seq">${i + 1}</span>
+      <input class="input pname" data-i="${i}" value="${esc(p.name)}" placeholder="玩家名">
+      <select class="input plevel" data-i="${i}"><option value="newbie" ${p.profile.level==='newbie'?'selected':''}>新人</option><option value="veteran" ${p.profile.level==='veteran'?'selected':''}>老手</option></select>
+      <details class="trait-dd">
+        <summary class="trait-summary">${esc(traitSummary(p))}</summary>
+        <div class="trait-menu">
+          <div class="trait-menu-title">个人特点（可多选）</div>
+          <div class="trait-chips">
+            ${STRENGTHS.map(t => `<label class="${p.profile.strengths.includes(t) ? 'on' : ''}"><input type="checkbox" data-i="${i}" data-t="${t}" ${p.profile.strengths.includes(t) ? 'checked' : ''}>${t}</label>`).join('')}
+            <label class="evil ${p.profile.prefersEvil ? 'on' : ''}"><input type="checkbox" data-i="${i}" data-evil="1" ${p.profile.prefersEvil ? 'checked' : ''}>想玩邪恶</label>
+          </div>
+        </div>
+      </details>
     </div>`).join('');
-  $('setupPlayers').querySelectorAll('.pname').forEach(el => el.oninput = () => state.setupPlayers[+el.dataset.i].name = el.value);
-  $('setupPlayers').querySelectorAll('.plevel').forEach(el => el.onchange = () => state.setupPlayers[+el.dataset.i].profile.level = el.value);
-  $('setupPlayers').querySelectorAll('.pt').forEach(el => el.onclick = () => {
-    const p = state.setupPlayers[+el.dataset.i], t = el.dataset.t;
-    p.profile.strengths = p.profile.strengths.includes(t) ? p.profile.strengths.filter(x=>x!==t) : [...p.profile.strengths, t];
-    renderSetupPlayers();
-  });
 }
+$('setupPlayers').addEventListener('input', e => {
+  const el = e.target;
+  if (el.classList.contains('pname')) state.setupPlayers[+el.dataset.i].name = el.value;
+});
+$('setupPlayers').addEventListener('change', e => {
+  const el = e.target, i = +el.dataset.i, p = state.setupPlayers[i];
+  if (!p) return;
+  if (el.classList.contains('plevel')) { p.profile.level = el.value; return; }
+  if (el.dataset.t) {
+    const t = el.dataset.t;
+    p.profile.strengths = el.checked
+      ? (p.profile.strengths.includes(t) ? p.profile.strengths : [...p.profile.strengths, t])
+      : p.profile.strengths.filter(x => x !== t);
+  } else if (el.dataset.evil) {
+    p.profile.prefersEvil = el.checked;
+  } else return;
+  // 只更新当前行的样式和摘要，不重绘整个列表，避免下拉面板被关闭
+  const label = el.closest('label'); if (label) label.classList.toggle('on', el.checked);
+  const dd = el.closest('.trait-dd'); if (dd) dd.querySelector('summary').textContent = traitSummary(p);
+});
+$('setupPlayers').addEventListener('toggle', e => {
+  if (e.target.classList?.contains('trait-dd') && e.target.open) {
+    $('setupPlayers').querySelectorAll('details.trait-dd[open]').forEach(d => { if (d !== e.target) d.open = false; });
+  }
+}, true);
+$('scriptSelect').onchange = e => selectScript(e.target.value);
 $('playerCount').onchange = () => { if (state.selected) { const n = Number($('playerCount').value); if (n < state.selected.minPlayers || n > state.selected.maxPlayers) toast(`本板适合 ${state.selected.minPlayers}–${state.selected.maxPlayers} 人`); } generateSetupPlayers(); };
 $('genNames').onclick = generateSetupPlayers;
 $('addName').onclick = () => { state.setupPlayers.push({ id:'P'+Date.now(), name:'玩家'+(state.setupPlayers.length+1), profile:{level:'veteran',strengths:[],prefersEvil:false} }); $('playerCount').value = state.setupPlayers.length; renderSetupPlayers(); };
@@ -114,11 +144,83 @@ function renderDesk() {
   renderShareArea();
   renderRoundTable();
   renderActions();
+  renderDM();
   renderApprovals();
   renderPublicLog();
   renderNightAndGrimoire();
   renderEvilMonitor();
 }
+// ---------------- 玩家私信：与说书人实时对话 ----------------
+function renderDM() {
+  const v = state.view; if (!v) return;
+  const threads = v.privateThreads || [];
+  const needReply = t => t.pending || (t.messages.length && t.messages[t.messages.length - 1].kind === 'ask');
+  $('dmPending').textContent = `待回复 ${threads.filter(needReply).length}`;
+  if (!threads.some(t => t.playerId === state.dmPlayer)) {
+    const first = threads.find(t => needReply(t)) || threads.find(t => t.messages.length) || threads[0];
+    state.dmPlayer = first ? first.playerId : '';
+    state.dmSig = '';
+  }
+  $('dmThreads').innerHTML = threads.map(t => {
+    const last = t.messages[t.messages.length - 1];
+    const prev = last ? `${last.kind === 'ask' ? '玩家：' : (last.kind === 'system' ? '' : '你：')}${last.text}` : '可以发起对话';
+    return `<button class="dm-thread ${t.playerId === state.dmPlayer ? 'active' : ''} ${t.alive ? '' : 'dead'}" data-pid="${esc(t.playerId)}">
+      <span class="dm-name"><span>${t.seat}号 ${esc(t.name)}</span>${needReply(t) ? '<i class="dm-dot">待回</i>' : ''}</span>
+      <span class="dm-prev">${esc(prev.slice(0, 28))}</span>
+    </button>`;
+  }).join('');
+  $('dmThreads').querySelectorAll('.dm-thread').forEach(el => el.onclick = () => {
+    state.dmPlayer = el.dataset.pid;
+    localStorage.setItem('ct_st_dm', state.dmPlayer);
+    state.dmSig = '';
+    renderDM();
+    $('dmInput').focus();
+  });
+  const t = threads.find(x => x.playerId === state.dmPlayer);
+  if (!t) { $('dmLog').innerHTML = '<div class="hint">暂无玩家</div>'; return; }
+  const sig = state.dmPlayer + '|' + t.messages.length + '|' + (t.messages[t.messages.length - 1]?.at || 0) + '|' + (needReply(t) ? 1 : 0);
+  if (state.dmSig === sig) return;
+  state.dmSig = sig;
+  const rows = t.messages.map(m => {
+    if (m.kind === 'ask') return `<div class="dm-msg from-player"><span class="dm-who">${t.seat}号 ${esc(t.name)}</span>${esc(m.text)}</div>`;
+    if (m.kind === 'answer' || m.kind === 'storyteller') return `<div class="dm-msg from-st"><span class="dm-who">说书人</span>${esc(m.text)}</div>`;
+    return `<div class="dm-msg sys">${esc(m.text)}</div>`;
+  }).join('');
+  $('dmLog').innerHTML = rows || `<div class="hint">与 ${t.seat}号 ${esc(t.name)} 还没有对话，直接在下方输入消息即可发起私聊。</div>`;
+  $('dmLog').scrollTop = $('dmLog').scrollHeight;
+}
+async function sendDM() {
+  const text = $('dmInput').value.trim();
+  if (!text) return toast('请输入要回复的内容');
+  if (!state.dmPlayer) return toast('先选择一位玩家');
+  const btn = $('dmSend'); btn.disabled = true;
+  try {
+    await api(`/api/games/${state.gameId}/st/reply`, 'POST', { stKey: state.stKey, playerId: state.dmPlayer, text });
+    $('dmInput').value = '';
+    state.dmSig = '';
+    await refreshView();
+    toast('已发送给玩家');
+  } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+}
+$('dmSend').onclick = sendDM;
+$('dmInput').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendDM(); } };
+$('dmAiDraft').onclick = async () => {
+  const t = (state.view?.privateThreads || []).find(x => x.playerId === state.dmPlayer);
+  if (!t) return toast('先选择一位玩家');
+  const lastAsk = [...t.messages].reverse().find(m => m.kind === 'ask');
+  const typed = $('dmInput').value.trim();
+  const question = typed
+    ? `玩家 ${t.seat}号 ${t.name} 发来消息：${typed}。请以说书人身份起草一条可直接回复给该玩家的简短答复（不透露其他玩家身份或隐私，遵守规则）。`
+    : (lastAsk ? `玩家 ${t.seat}号 ${t.name} 问：${lastAsk.text}。请以说书人身份起草一条可直接回复给该玩家的简短答复（不透露其他玩家身份或隐私，遵守规则）。` : '');
+  if (!question) return toast('该玩家还没有提问，请先输入你想回复的内容');
+  const btn = $('dmAiDraft'); btn.disabled = true;
+  try {
+    const j = await api(`/api/games/${state.gameId}/ai/ask`, 'POST', { stKey: state.stKey, question });
+    $('dmInput').value = j.answer || '';
+    $('dmInput').focus();
+    toast('AI 建议已填入，请核对后发送');
+  } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+};
 function joinUrl(p) { return `${shareBase()}/player.html?room=${state.gameId}&seat=${p.seat}&token=${encodeURIComponent(v().playerTokens[p.id] || '')}`; }
 function v() { return state.view; }
 

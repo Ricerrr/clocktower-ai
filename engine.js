@@ -104,9 +104,9 @@ const seatNeighbors = (g, p) => {
 function pushPublic(g, text, kind = 'system', extra = {}) {
   g.messages.public.push({ id: 'm' + Date.now() + rand(99999), at: Date.now(), kind, text, ...extra });
 }
-function pushPrivate(g, playerId, text, kind = 'whisper') {
+function pushPrivate(g, playerId, text, kind = 'whisper', extra = {}) {
   if (!g.messages.private[playerId]) g.messages.private[playerId] = [];
-  g.messages.private[playerId].push({ at: Date.now(), kind, text });
+  g.messages.private[playerId].push({ at: Date.now(), kind, text, ...extra });
 }
 function pushEvil(g, playerId, text) {
   g.messages.evil.push({ at: Date.now(), playerId, name: g.players.find(p => p.id === playerId)?.name || '系统', text });
@@ -961,7 +961,7 @@ function askStoryteller(g, playerId, question, dryRun = false) {
   const q = (question || '').trim();
   const p = g.players.find(x => x.id === playerId);
   if (!p) throw new Error('玩家不存在');
-  if (!dryRun) pushPrivate(g, playerId, `你：${q}`, 'ask');
+  if (!dryRun) pushPrivate(g, playerId, q, 'ask', { from: 'player' });
   let answer;
   const asksIncap = /(我.*(中毒|醉酒)|是否(中毒|醉酒)|有没有(中毒|醉酒)|被下毒|被毒)/.test(q);
   const asksAboutMe = /(我的角色|我是什么|我是谁|我的能力|我能不能投票|我的状态|我死了吗|我还活着吗)/.test(q);
@@ -1008,7 +1008,7 @@ function askStoryteller(g, playerId, question, dryRun = false) {
       else answer = '【说书人】我没有理解这个问题。你可以问我：某个角色的能力/作用、公开触发能力大全、中毒醉酒错误信息格式、配角规律、提名投票规则、夜晚顺序，或你自己的角色与状态。我不会回答涉及其他玩家身份的问题。';
     }
   }
-  if (!dryRun) { pushPrivate(g, playerId, answer, 'answer'); saveGames(); }
+  if (!dryRun) { pushPrivate(g, playerId, answer, 'answer', { from: 'storyteller' }); saveGames(); }
   return answer;
 }
 function typeLabel(t) { return { townsfolk: '村民', outsider: '外来者', minion: '爪牙', demon: '恶魔' }[t] || t; }
@@ -1018,6 +1018,7 @@ function getPlayerView(g, playerId) {
   const p = g.players.find(x => x.id === playerId);
   if (!p) throw new Error('无效玩家身份');
   const shown = p.drunk && p.displayedRoleId ? g.script.characters[p.displayedRoleId] : charOf(g, p);
+  const privAll = g.messages.private[playerId] || [];
   const view = {
     id: g.id, roomName: g.roomName, script: { id: g.script.id, name: g.script.name, description: g.script.description },
     phase: g.phase, day: g.day, settings: g.settings, winner: g.winner, winnerReason: g.winnerReason,
@@ -1033,7 +1034,12 @@ function getPlayerView(g, playerId) {
       id: x.id, name: x.name, seat: x.seat, alive: x.alive, ghostVote: x.ghostVote, speaking: g.dayState.speechOrder[g.dayState.speechIndex] === x.id
     })),
     publicMessages: g.messages.public,
-    privateMessages: g.messages.private[playerId] || [],
+    privateMessages: privAll,
+    // 与说书人的对话（含夜间私信、提问与回答）；玩家之间的悄悄话单独放 whispers
+    storyMessages: privAll.filter(m => m.kind !== 'whisper'),
+    whispers: privAll.filter(m => m.kind === 'whisper'),
+    pendingAsk: (g.approvals || []).some(a => a.playerId === playerId && a.status === 'pending'),
+    reviewMode: g.settings.reviewMode,
     night: { awaiting: g.night.awaiting && g.night.awaiting.playerId === playerId ? g.night.awaiting : null,
       stepLabel: g.night.steps[g.night.stepIndex]?.label || '' },
     dayState: {
@@ -1074,6 +1080,12 @@ function getStorytellerView(g) {
     approvals: g.approvals || [],
     approvedLog: g.approvedLog || [],
     playerTokens: g.playerTokens || {},
+    // 说书人私信面板：只包含玩家与说书人之间的对话，不暴露玩家之间的悄悄话
+    privateThreads: g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({
+      playerId: p.id, name: p.name, seat: p.seat, alive: p.alive,
+      pending: (g.approvals || []).some(a => a.playerId === p.id && a.status === 'pending'),
+      messages: (g.messages.private[p.id] || []).filter(m => ['ask', 'answer', 'storyteller', 'system'].includes(m.kind))
+    })),
     evilChatVisible: g.settings.stCanViewEvilChat ? g.messages.evil : null,
     settings: g.settings,
     log: g.log
@@ -1131,7 +1143,9 @@ function proposeApproval(g, playerId, kind, question, draft, meta = {}) {
     status: 'pending', createdAt: Date.now(), blocked: !!meta.blocked, reason: meta.reason || ''
   };
   g.approvals.push(item);
-  pushPrivate(g, playerId, `【等待说书人核对】${kind === 'ability' ? '你的能力请求' : '你的提问'}已提交，AI 草稿已生成，待真人说书人确认后发送。`, 'system');
+  // 让玩家与说书人双方都能在对话记录里看到这条提问（否则玩家只看到「等待核对」）
+  pushPrivate(g, playerId, question, 'ask', { from: 'player', requestKind: kind });
+  pushPrivate(g, playerId, `【等待说书人回复】你的${kind === 'ability' ? '能力请求' : '提问'}已提交，AI 草稿已生成，待真人说书人确认后发送。`, 'system');
   g.log.push({ at: Date.now(), text: `${p.name} 提交${kind === 'ability' ? '能力' : '提问'}待核对：${String(question).slice(0, 60)}` });
   saveGames();
   return item;
@@ -1145,7 +1159,7 @@ function decideApproval(g, approvalId, action, finalText) {
     if (!text) throw new Error('发送内容不能为空');
     item.status = 'approved';
     item.finalText = text;
-    pushPrivate(g, item.playerId, text, 'answer');
+    pushPrivate(g, item.playerId, text, 'answer', { from: 'storyteller', approvalId: item.id });
     if (item.kind === 'ability' && item.public !== false) pushPublic(g, `【${item.playerName}(${item.seat}号) 公开能力】${item.question}`, 'public', { playerId: item.playerId, name: item.playerName, seat: item.seat });
     g.log.push({ at: Date.now(), text: `说书人确认发送给 ${item.playerName}：${text.slice(0, 80)}` });
   } else if (action === 'reject') {
@@ -1163,6 +1177,28 @@ function setEvilChatVisibility(g, visible) {
   saveGames();
   return !!g.settings.stCanViewEvilChat;
 }
+// 说书人直接在私信里回复玩家（人工实时对话，不经过 AI 草稿）
+function storytellerReply(g, playerId, text) {
+  const p = g.players.find(x => x.id === playerId);
+  if (!p) throw new Error('玩家不存在');
+  const msg = String(text || '').trim().slice(0, 1000);
+  if (!msg) throw new Error('消息不能为空');
+  pushPrivate(g, p.id, msg, 'storyteller', { from: 'storyteller' });
+  // 直接回复即视为已处理该玩家的待核对提问，避免同一问题被重复发送
+  let resolved = 0;
+  for (const a of g.approvals || []) {
+    if (a.playerId === p.id && a.status === 'pending' && a.kind === 'ask') {
+      a.status = 'answered';
+      a.finalText = msg;
+      a.answeredAt = Date.now();
+      g.approvedLog.push({ at: Date.now(), approvalId: a.id, action: 'reply', playerName: p.name, text: msg });
+      resolved++;
+    }
+  }
+  g.log.push({ at: Date.now(), text: `说书人私信 ${p.name}：${msg.slice(0, 60)}` });
+  saveGames();
+  return { ok: true, resolvedPending: resolved };
+}
 
 module.exports = {
   listScripts, getScript, saveScript, validateScript,
@@ -1171,5 +1207,5 @@ module.exports = {
   startSpeechPhase, finishSpeech, speak, startNominationPhase, nominate, castVote, settleVote,
   executeNominee, finishNominations, endDay, usePublicAbility, askStoryteller, pushEvil, persist,
   getKnowledge, searchKnowledge, RULES_KB, ROLE_INDEX, misinfo,
-  resolvePlayer, reorderSeats, playerChat, proposeApproval, decideApproval, setEvilChatVisibility
+  resolvePlayer, reorderSeats, playerChat, proposeApproval, decideApproval, setEvilChatVisibility, storytellerReply
 };

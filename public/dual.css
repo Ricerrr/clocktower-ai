@@ -51,6 +51,60 @@ main{max-width:1500px;margin:0 auto;padding:16px 18px 60px}
 .diff-dots{display:inline-flex;gap:2px}
 .diff-dots i{width:8px;height:8px;border-radius:50%;background:var(--border);display:inline-block}
 .diff-dots i.on{background:var(--evil)}
+/* 难度板子：下拉选择 + 紧凑摘要 */
+.script-brief{background:var(--surface2);border:1px solid var(--border);border-radius:9px;padding:9px 11px;margin-top:8px}
+.sb-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sb-top b{font-size:15px;color:var(--gold)}
+.sb-meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+/* 玩家名单：单行紧凑，个人特点用下拉勾选面板 */
+.setup-players{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:6px;margin-top:6px}
+.player-line{display:flex;align-items:center;gap:5px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:4px 6px;position:relative}
+.player-line .seq{flex:none}
+.player-line .pname{flex:1;min-width:60px;padding:4px 7px}
+.player-line .plevel{flex:none;width:66px;padding:4px 4px}
+.trait-dd{flex:none;position:relative}
+.trait-summary{list-style:none;cursor:pointer;font-size:11px;color:var(--gold);border:1px solid var(--border);border-radius:999px;padding:3px 9px;white-space:nowrap;max-width:122px;overflow:hidden;text-overflow:ellipsis;background:var(--surface);user-select:none}
+.trait-summary::-webkit-details-marker{display:none}
+.trait-summary::marker{content:""}
+.trait-dd[open] .trait-summary{border-color:var(--gold)}
+.trait-menu{position:absolute;right:0;top:calc(100% + 5px);z-index:30;background:var(--surface);border:1px solid var(--gold);border-radius:10px;padding:8px;width:236px;box-shadow:0 10px 28px rgba(0,0,0,.45)}
+.trait-menu-title{font-size:11px;color:var(--muted);margin-bottom:6px}
+.trait-chips{display:flex;flex-wrap:wrap;gap:4px}
+.trait-chips label{display:inline-flex;align-items:center;gap:3px;font-size:11px;padding:2px 7px;border:1px solid var(--border);border-radius:999px;color:var(--muted);cursor:pointer;user-select:none;background:var(--surface2)}
+.trait-chips label.on{border-color:var(--gold);color:var(--gold);background:rgba(217,177,106,.12)}
+.trait-chips label.evil.on{border-color:var(--evil);color:var(--evil);background:rgba(224,98,112,.12)}
+.trait-chips input{display:none}
+/* 说书人私信面板 */
+.dm-layout{display:grid;grid-template-columns:132px 1fr;gap:10px;align-items:start}
+.dm-threads{display:flex;flex-direction:column;gap:4px;max-height:260px;overflow:auto}
+.dm-thread{text-align:left;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:5px 7px;cursor:pointer;font-size:12px;color:var(--text);display:block}
+.dm-thread:hover{border-color:var(--gold)}
+.dm-thread.active{border-color:var(--gold);background:rgba(217,177,106,.1)}
+.dm-thread.dead{opacity:.6}
+.dm-name{display:flex;justify-content:space-between;align-items:center;gap:4px;font-weight:600}
+.dm-dot{font-style:normal;font-size:10px;color:#1d0b0e;background:var(--evil);border-radius:999px;padding:0 5px;font-weight:600}
+.dm-prev{display:block;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.dm-conv{min-width:0}
+.dm-log{height:230px;overflow:auto;background:#15131d;border:1px solid var(--border);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;margin-bottom:6px}
+.dm-msg{font-size:12px;border-radius:7px;padding:5px 8px;max-width:90%;white-space:pre-wrap;word-break:break-word;line-height:1.5}
+.dm-msg .dm-who{display:block;font-size:10px;opacity:.85;margin-bottom:1px;font-weight:600}
+.dm-msg.from-player{align-self:flex-start;background:var(--surface2);border-left:2px solid var(--gold)}
+.dm-msg.from-st{align-self:flex-end;background:rgba(90,163,232,.16);border:1px solid rgba(90,163,232,.45)}
+.dm-msg.sys{align-self:center;font-size:11px;color:var(--muted);background:transparent;padding:1px 4px;text-align:center}
+/* 聊天气泡（玩家端） */
+.private-log,.evil-log{gap:6px}
+.bubble{font-size:12px;line-height:1.5;border-radius:10px;padding:6px 9px;max-width:88%;white-space:pre-wrap;word-break:break-word;position:relative}
+.bubble b{display:block;font-size:10px;opacity:.85;margin-bottom:1px;font-weight:600}
+.bubble-time{display:block;font-size:9px;opacity:.55;margin-top:2px;text-align:right}
+.bubble.me{align-self:flex-end;background:rgba(217,177,106,.16);border:1px solid rgba(217,177,106,.45)}
+.bubble.st{align-self:flex-start;background:var(--surface2);border:1px solid var(--border);border-left:2px solid var(--good)}
+.bubble.info{align-self:flex-start;background:var(--surface2);border:1px solid var(--border);border-left:2px solid var(--gold)}
+.bubble.sys{align-self:center;background:transparent;color:var(--muted);font-size:11px;padding:1px 6px;text-align:center;max-width:96%}
+.bubble.pending-b{color:var(--gold)}
+.evil-msg{border-radius:7px;padding:5px 8px;background:var(--surface);border-left:2px solid var(--evil);white-space:pre-wrap;word-break:break-word;font-size:12px;max-width:88%;align-self:flex-start}
+.evil-msg b{display:block;font-size:10px;opacity:.8;margin-bottom:1px}
+.evil-msg.me{align-self:flex-end;background:rgba(224,98,112,.14);border-left:none;border-right:2px solid var(--evil)}
+.evil-log .hint{text-align:center}
 /* 圆桌 */
 .round-table{position:relative;width:100%;max-width:620px;margin:0 auto;overflow:visible}
 .round-ring{position:absolute;left:50%;top:50%;width:66%;height:66%;transform:translate(-50%,-50%);border:2px dashed rgba(217,177,106,.35);border-radius:50%;background:radial-gradient(circle,rgba(217,177,106,.06),transparent 70%)}
@@ -139,4 +193,8 @@ main{max-width:1500px;margin:0 auto;padding:16px 18px 60px}
   .round-seat{width:54px!important;height:54px!important}
   .rs-name{font-size:10px;max-width:46px}
   .rs-sub{font-size:8px;max-width:46px}
+  .dm-layout{grid-template-columns:1fr}
+  .dm-threads{flex-direction:row;max-height:none;overflow-x:auto;padding-bottom:2px}
+  .dm-thread{min-width:112px;flex:none}
+  .setup-players{grid-template-columns:1fr}
 }

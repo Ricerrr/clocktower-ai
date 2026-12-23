@@ -217,10 +217,12 @@ app.post('/api/games/:id/evil-chat', wrap((req, res) => {
   const g = requireGame(req.params.id);
   const playerId = pid(g, req.body);
   const p = g.players.find(x => x.id === playerId);
-  if (!g.evilChatOpen || !p || E.getScript(g.scriptId).characters[p.roleId].alignment !== 'evil')
-    throw new Error('邪恶密语室未开放或你无权访问');
-  E.getPlayerView(g, p.id);
-  E.pushEvil(g, p.id, String(req.body.text || '').slice(0, 500));
+  if (!g.evilChatOpen) throw new Error('邪恶密语室尚未开启（首夜邪恶互认后开放，5–6 人局不开放）');
+  if (!p || E.getScript(g.scriptId).characters[p.roleId]?.alignment !== 'evil')
+    throw new Error('只有邪恶阵营成员可以进入密语室');
+  const text = String(req.body.text || '').trim().slice(0, 500);
+  if (!text) throw new Error('消息不能为空');
+  E.pushEvil(g, p.id, text);
   E.persist();
   ok(res, {});
 }));
@@ -256,6 +258,14 @@ app.post('/api/games/:id/approvals/decide', wrap((req, res) => {
   requireST(g, req.body.stKey);
   const item = E.decideApproval(g, req.body.approvalId, req.body.action, req.body.text);
   ok(res, { approval: item });
+}));
+
+// 说书人直接私信玩家（实时对话，不经过 AI 草稿）
+app.post('/api/games/:id/st/reply', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.body.stKey);
+  const r = E.storytellerReply(g, req.body.playerId, req.body.text);
+  ok(res, { result: r, view: E.getStorytellerView(g) });
 }));
 
 app.post('/api/games/:id/st/evil-visibility', wrap((req, res) => {

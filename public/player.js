@@ -1,8 +1,9 @@
 'use strict';
 const state = {
   gameId: '', playerId: '', seat: 0, token: '', view: null, script: null,
-  pollTimer: null, seenDawn: '', pendingApproval: false
+  pollTimer: null, seenDawn: '', pendingApproval: false, refreshing: false
 };
+let nightSig = '';
 const auth = () => ({ playerId: state.playerId, token: state.token });
 
 function renderMyRole() {
@@ -41,28 +42,66 @@ function renderRoundTable() {
   });
 }
 function renderChatTarget() {
-  const v = state.view, cur = $('chatTarget').value;
-  $('chatTarget').innerHTML = `<option value="all">所有人（公聊）</option>` + v.players.filter(p => p.id !== state.playerId)
+  const v = state.view, el = $('chatTarget'), cur = el.value;
+  const sig = v.players.map(p => p.id + ':' + p.name).join(',');
+  if (el.dataset.sig === sig) { if (cur) el.value = cur; return; }
+  el.dataset.sig = sig;
+  el.innerHTML = `<option value="all">所有人（公聊）</option>` + v.players.filter(p => p.id !== state.playerId)
     .map(p => `<option value="${p.id}">${p.seat}号 ${esc(p.name)}（私聊）</option>`).join('');
-  if (cur) $('chatTarget').value = cur;
+  el.value = [...el.options].some(o => o.value === cur) ? cur : 'all';
+}
+function fillLog(box, html, sig) {
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.innerHTML = html;
+  box.scrollTop = box.scrollHeight;
 }
 function renderPublicLog() {
-  const v = state.view;
-  $('publicLog').innerHTML = (v.publicMessages || []).map(m => `<div class="msg ${m.kind||'system'}">${m.name ? `<span class="who">${m.seat}号 ${esc(m.name)}：</span>` : ''}${esc(m.text)}</div>`).join('');
-  const box = $('publicLog'); box.scrollTop = box.scrollHeight;
-  const lastDawn = [...(v.publicMessages || [])].reverse().find(m => m.kind === 'dawn');
+  const v = state.view, box = $('publicLog');
+  const msgs = v.publicMessages || [];
+  const sig = String(msgs.length) + '|' + (msgs[msgs.length - 1]?.at || '');
+  renderDawnTTS(msgs);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.innerHTML = msgs.map(m => `<div class="msg ${m.kind||'system'}">${m.name ? `<span class="who">${m.seat}号 ${esc(m.name)}：</span>` : ''}${esc(m.text)}</div>`).join('');
+  box.scrollTop = box.scrollHeight;
+}
+function renderDawnTTS(msgs) {
+  const lastDawn = [...msgs].reverse().find(m => m.kind === 'dawn');
   if (lastDawn && state.seenDawn !== lastDawn.text) {
     state.seenDawn = lastDawn.text;
     try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(lastDawn.text); u.lang = 'zh-CN'; speechSynthesis.speak(u); } catch (e) {}
   }
 }
+// 与说书人的对话：包含夜间私信、玩家提问、AI/说书人回复
 function renderPrivateLog() {
-  $('privateLog').innerHTML = (state.view.privateMessages || []).map(m => `<div class="pmsg ${m.kind}">${esc(m.text)}</div>`).join('');
-  const box = $('privateLog'); box.scrollTop = box.scrollHeight;
+  const v = state.view, box = $('privateLog');
+  const msgs = v.storyMessages || (v.privateMessages || []).filter(m => m.kind !== 'whisper');
+  const html = msgs.map(m => {
+    const t = m.at ? `<span class="bubble-time">${fmtTime(m.at)}</span>` : '';
+    if (m.kind === 'ask') return `<div class="bubble me">${esc(m.text)}${t}</div>`;
+    if (m.kind === 'answer' || m.kind === 'storyteller') return `<div class="bubble st"><b>说书人</b>${esc(m.text)}${t}</div>`;
+    if (m.kind === 'system') return `<div class="bubble sys">${esc(m.text)}</div>`;
+    return `<div class="bubble info"><b>说书人私信</b>${esc(m.text)}${t}</div>`;
+  }).join('') + (v.pendingAsk ? '<div class="bubble sys pending-b">已送达，等待说书人回复…</div>' : '');
+  const sig = [msgs.length, msgs[msgs.length - 1]?.at || '', v.pendingAsk ? 1 : 0].join('|');
+  fillLog(box, html || '<div class="hint">还没有对话，向说书人提问试试。</div>', sig);
+}
+// 玩家之间的悄悄话单独显示，不与说书人对话混在一起
+function renderWhispers() {
+  const list = state.view.whispers || [], card = $('whisperCard');
+  card.classList.toggle('hidden', !list.length);
+  if (!list.length) return;
+  const html = list.map(m => `<div class="bubble ${m.from === state.playerId ? 'me' : 'st'}">${esc(m.text)}${m.at ? `<span class="bubble-time">${fmtTime(m.at)}</span>` : ''}</div>`).join('');
+  fillLog($('whisperLog'), html, list.length + '|' + (list[list.length - 1]?.at || ''));
 }
 function renderNightAction() {
   const a = state.view.night?.awaiting, box = $('nightActionBox');
-  if (!a) { box.classList.add('hidden'); return; }
+  if (!a) { box.classList.add('hidden'); nightSig = ''; return; }
+  const sig = [a.playerId, a.label, (a.options || []).map(o => o.id).join(',')].join('|');
+  // 轮询时不要重绘正在选择的目标，避免已选目标被重置
+  if (nightSig === sig && !box.classList.contains('hidden')) return;
+  nightSig = sig;
   box.classList.remove('hidden');
   box.innerHTML = `<div class="card-head"><h3>夜晚行动：${esc(a.label)}</h3></div><div class="hint">${esc(a.prompt || '')}</div>
     <div class="row" id="nightTargets"></div><button class="btn btn-accent btn-sm" id="nightSubmit">确认行动</button>`;
@@ -84,12 +123,19 @@ function renderEvil() {
   if (!v.evilChat) { box.classList.add('hidden'); return; }
   box.classList.remove('hidden');
   $('evilMembers').textContent = '队友：' + (v.evilMembers || []).map(m => `${m.seat}号 ${esc(m.name)}（${esc(m.roleName)}）`).join('、');
-  $('evilLog').innerHTML = (v.evilChat || []).map(m => `<div class="evil-msg"><b>${esc(m.name)}：</b>${esc(m.text)}</div>`).join('');
-  $('evilLog').scrollTop = $('evilLog').scrollHeight;
+  const list = v.evilChat || [];
+  const html = list.length ? list.map(m => `<div class="evil-msg ${m.playerId === state.playerId ? 'me' : ''}"><b>${esc(m.name)}${m.at ? ` · ${fmtTime(m.at)}` : ''}</b>${esc(m.text)}</div>`).join('')
+    : '<div class="hint" style="margin:0">密语室已开启，还没有人说话。</div>';
+  fillLog($('evilLog'), html, list.length + '|' + (list[list.length - 1]?.at || ''));
 }
+let actionSig = '';
 function renderActions() {
   const v = state.view, bar = $('actionBar');
-  if (v.phase === 'ended') { bar.classList.remove('hidden'); bar.innerHTML = `<span class="pill gold">${esc(v.winnerReason)}</span>`; return; }
+  if (v.phase === 'ended') {
+    const htmlEnd = `<span class="pill gold">${esc(v.winnerReason)}</span>`;
+    if (bar.dataset.sig !== 'ended|' + v.winnerReason) { bar.dataset.sig = 'ended|' + v.winnerReason; bar.classList.remove('hidden'); bar.innerHTML = htmlEnd; }
+    return;
+  }
   let html = '';
   const m = v.me;
   if (v.phase === 'day') {
@@ -104,6 +150,11 @@ function renderActions() {
         + (m.alive ? '' : `<span class="hint">你已死亡：投赞成票将消耗唯一一次幽灵票</span>`);
     }
   }
+  const sig = [v.phase, m.id, m.alive, m.ghostVote, m.status.abilityUsed, v.dayState?.mode, v.dayState?.currentSpeakerId,
+    cn_id(v), (v.dayState?.currentNomination?.votedIds || []).join(','), (v.dayState?.currentNomination?.translatorId || ''),
+    (v.dayState?.nominations || []).length, v.dayState?.executed?.id || ''].join('|');
+  if (bar.dataset.sig === sig) return;
+  bar.dataset.sig = sig;
   bar.classList.toggle('hidden', !html);
   bar.innerHTML = html;
   const bind = (id, fn) => { const el = $(id); if (el) el.onclick = () => fn().catch(e => toast(e.message)); };
@@ -120,6 +171,10 @@ function renderActions() {
       .then(j => { closeModal(); toast(j.result?.text || '已公开宣布'); refreshView(); }).catch(e => toast(e.message));
   });
 }
+function cn_id(v) {
+  const cn = v.dayState?.currentNomination;
+  return cn ? `${cn.nominatorId}>${cn.nomineeId}:${cn.settled ? 1 : 0}` : '';
+}
 function renderView() {
   const v = state.view; if (!v) return;
   $('topSub').textContent = `${v.roomName} · ${v.script.name}`;
@@ -127,20 +182,27 @@ function renderView() {
   $('aliveCount').textContent = `存活 ${v.players.filter(p=>p.alive).length}/${v.players.length}`;
   $('reviewBadge').textContent = v.settings?.reviewMode === 'human_review' ? 'AI 先答 · 说书人核对' : 'AI 自动回答';
   renderMyRole(); renderRoundTable(); renderChatTarget(); renderPublicLog();
-  renderPrivateLog(); renderNightAction(); renderEvil(); renderActions();
+  renderPrivateLog(); renderWhispers(); renderNightAction(); renderEvil(); renderActions();
+}
+function startPolling() {
+  if (state.pollTimer) return;
+  state.pollTimer = setInterval(() => { if (document.visibilityState !== 'hidden') refreshView(); }, 1800);
 }
 async function refreshView() {
   if (!state.gameId || !state.playerId) return;
+  if (state.refreshing) return;
+  state.refreshing = true;
   try {
     const j = await api(`/api/games/${state.gameId}/player/${encodeURIComponent(state.playerId)}?token=${encodeURIComponent(state.token)}`);
     state.view = j.view;
     $('joinScreen').classList.add('hidden'); $('gameScreen').classList.remove('hidden');
     renderView();
+    startPolling();
     if (!state.script || state.script.id !== v().script.id) state.script = (await api('/api/scripts/' + state.view.script.id)).script;
   } catch (e) {
     if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
     toast('连接失败：' + e.message);
-  }
+  } finally { state.refreshing = false; }
 }
 function v() { return state.view; }
 
@@ -148,17 +210,35 @@ async function sendChat(text, targetId) {
   const msg = String(text || '').trim(); if (!msg) return;
   await api(`/api/games/${state.gameId}/chat`, 'POST', { ...auth(), targetId: targetId || 'all', text: msg });
   $('publicInput').value = ''; $('quickMsg') && ($('quickMsg').value = '');
+  if (targetId && targetId !== 'all' && $('chatTarget')) $('chatTarget').value = 'all';
   toast(targetId && targetId !== 'all' ? '已私聊发送' : '已发送');
-  refreshView();
+  await refreshView();
 }
 $('publicSend').onclick = () => sendChat($('publicInput').value, $('chatTarget').value).catch(e => toast(e.message));
-$('publicInput').onkeydown = e => { if (e.key === 'Enter') $('publicSend').click(); };
-$('askBtn').onclick = () => api(`/api/games/${state.gameId}/ai/ask`, 'POST', { ...auth(), question: $('askInput').value })
-  .then(j => { $('askInput').value = ''; toast(j.pending ? 'AI 草稿已交说书人核对，确认后发送' : '已送达'); refreshView(); })
-  .catch(e => toast(e.message));
-$('askInput').onkeydown = e => { if (e.key === 'Enter') $('askBtn').click(); };
-$('evilSend').onclick = () => api(`/api/games/${state.gameId}/evil-chat`, 'POST', { ...auth(), text: $('evilInput').value })
-  .then(() => { $('evilInput').value = ''; refreshView(); }).catch(e => toast(e.message));
+$('publicInput').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('publicSend').click(); } };
+$('askBtn').onclick = async () => {
+  const q = $('askInput').value.trim();
+  if (!q) return toast('请输入要问说书人的内容');
+  const btn = $('askBtn'); btn.disabled = true;
+  try {
+    const j = await api(`/api/games/${state.gameId}/ai/ask`, 'POST', { ...auth(), question: q });
+    $('askInput').value = '';
+    toast(j.pending ? '已发送，等待说书人回复' : '说书人已回复');
+    await refreshView();
+  } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+};
+$('askInput').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('askBtn').click(); } };
+async function sendEvil() {
+  const text = $('evilInput').value.trim();
+  if (!text) return toast('消息不能为空');
+  try {
+    await api(`/api/games/${state.gameId}/evil-chat`, 'POST', { ...auth(), text });
+    $('evilInput').value = '';
+    await refreshView();
+  } catch (e) { toast(e.message); }
+}
+$('evilSend').onclick = sendEvil;
+$('evilInput').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); sendEvil(); } };
 $('abilityApplyBtn').onclick = () => {
   showModal('申请使用能力 · 说书人核对', `
     <p class="hint">描述你要使用的能力或公开声明，AI 会先生成裁定草稿，真人说书人核对确认后才会发送结果。</p>

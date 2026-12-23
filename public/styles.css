@@ -49,9 +49,21 @@ select.input{cursor:pointer}
 .chart-cell{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;text-align:center}
 .chart-cell b{display:block;font-size:18px;color:var(--gold)}
 .chart-cell span{font-size:11px;color:var(--muted)}
-.player-list{display:flex;flex-direction:column;gap:8px;max-height:460px;overflow:auto;padding-right:4px}
-.player-row{display:grid;grid-template-columns:34px 1fr 90px 1.4fr 84px 30px;gap:8px;align-items:center;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:7px 9px}
+.player-list{display:flex;flex-direction:column;gap:6px;max-height:460px;overflow:auto;padding-right:4px}
+.player-row{display:grid;grid-template-columns:30px 1fr 82px auto 30px;gap:6px;align-items:center;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:5px 8px;position:relative}
 .player-row .idx{color:var(--gold);font-family:Georgia,serif;text-align:center}
+.player-row .trait-summary{list-style:none;cursor:pointer;font-size:11px;color:var(--gold);border:1px solid var(--border);border-radius:999px;padding:3px 9px;white-space:nowrap;max-width:120px;overflow:hidden;text-overflow:ellipsis;background:var(--surface);user-select:none}
+.trait-summary::-webkit-details-marker{display:none}
+.trait-summary::marker{content:""}
+.trait-dd{position:relative}
+.trait-dd[open] .trait-summary{border-color:var(--gold)}
+.trait-menu{position:absolute;right:0;top:calc(100% + 5px);z-index:30;background:var(--surface);border:1px solid var(--gold);border-radius:10px;padding:8px;width:236px;box-shadow:0 10px 28px rgba(0,0,0,.45)}
+.trait-menu-title{font-size:11px;color:var(--muted);margin-bottom:6px}
+.trait-chips{display:flex;flex-wrap:wrap;gap:4px}
+.trait-chips label{display:inline-flex;align-items:center;gap:3px;font-size:11px;padding:2px 7px;border:1px solid var(--border);border-radius:999px;color:var(--muted);cursor:pointer;user-select:none;background:var(--surface2)}
+.trait-chips label.on{border-color:var(--gold);color:var(--gold);background:rgba(217,177,106,.12)}
+.trait-chips label.evil.on{border-color:var(--evil);color:var(--evil);background:rgba(224,98,112,.12)}
+.trait-chips input{display:none}
 .tag-group{display:flex;flex-wrap:wrap;gap:4px}
 .tag{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--border);cursor:pointer;color:var(--muted);user-select:none}
 .tag.on{border-color:var(--gold);color:var(--gold);background:rgba(217,177,106,.12)}

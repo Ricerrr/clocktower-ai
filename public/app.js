@@ -75,6 +75,11 @@ function generatePlayers() {
   }));
   renderPlayers();
 }
+function appTraitSummary(p) {
+  const parts = (p.profile.strengths || []).slice();
+  if (p.profile.prefersEvil) parts.push('想玩邪恶');
+  return parts.length ? `特点：${parts.join('·')}` : '特点：未设置';
+}
 function renderPlayers() {
   $('playerList').innerHTML = state.players.map((p, i) => `
     <div class="player-row">
@@ -84,19 +89,30 @@ function renderPlayers() {
         <option value="newbie" ${p.profile.level === 'newbie' ? 'selected' : ''}>新人</option>
         <option value="veteran" ${p.profile.level === 'veteran' ? 'selected' : ''}>老手</option>
       </select>
-      <div class="tag-group">${STRENGTHS.map(t => `<span class="tag ${p.profile.strengths.includes(t) ? 'on' : ''}" data-i="${i}" data-tag="${t}">${t}</span>`).join('')}</div>
-      <span class="tag ${p.profile.prefersEvil ? 'evil-on' : ''}" data-i="${i}" data-evil="1">想玩邪恶</span>
+      <details class="trait-dd">
+        <summary class="trait-summary">${esc(appTraitSummary(p))}</summary>
+        <div class="trait-menu">
+          <div class="trait-menu-title">个人特点（可多选）</div>
+          <div class="trait-chips">
+            ${STRENGTHS.map(t => `<label class="${p.profile.strengths.includes(t) ? 'on' : ''}"><input type="checkbox" data-i="${i}" data-tag="${t}" ${p.profile.strengths.includes(t) ? 'checked' : ''}>${t}</label>`).join('')}
+            <label class="evil ${p.profile.prefersEvil ? 'on' : ''}"><input type="checkbox" data-i="${i}" data-evil="1" ${p.profile.prefersEvil ? 'checked' : ''}>想玩邪恶</label>
+          </div>
+        </div>
+      </details>
       <button class="btn btn-ghost btn-sm p-del" data-i="${i}" title="移除">×</button>
     </div>`).join('');
   $('playerList').querySelectorAll('.p-name').forEach(el => el.oninput = () => state.players[+el.dataset.i].name = el.value);
   $('playerList').querySelectorAll('.p-level').forEach(el => el.onchange = () => state.players[+el.dataset.i].profile.level = el.value);
-  $('playerList').querySelectorAll('.tag[data-tag]').forEach(el => el.onclick = () => {
-    const p = state.players[+el.dataset.i]; const t = el.dataset.tag;
-    p.profile.strengths = p.profile.strengths.includes(t) ? p.profile.strengths.filter(x => x !== t) : [...p.profile.strengths, t];
-    renderPlayers();
-  });
-  $('playerList').querySelectorAll('.tag[data-evil]').forEach(el => el.onclick = () => {
-    const p = state.players[+el.dataset.i]; p.profile.prefersEvil = !p.profile.prefersEvil; renderPlayers();
+  $('playerList').querySelectorAll('.trait-chips input').forEach(el => el.onchange = () => {
+    const p = state.players[+el.dataset.i];
+    if (el.dataset.tag) {
+      const t = el.dataset.tag;
+      p.profile.strengths = el.checked
+        ? (p.profile.strengths.includes(t) ? p.profile.strengths : [...p.profile.strengths, t])
+        : p.profile.strengths.filter(x => x !== t);
+    } else if (el.dataset.evil) p.profile.prefersEvil = el.checked;
+    el.closest('label').classList.toggle('on', el.checked);
+    el.closest('.trait-dd').querySelector('summary').textContent = appTraitSummary(p);
   });
   $('playerList').querySelectorAll('.p-del').forEach(el => el.onclick = () => {
     if (state.players.length <= state.script.minPlayers) return toast('人数不能低于剧本下限');
@@ -304,7 +320,10 @@ function renderEvilChat() {
 }
 function renderPrivateLog() {
   const msgs = state.isST ? [] : (state.view.privateMessages || []);
-  $('privateLog').innerHTML = msgs.map(m => `<div class="pmsg ${m.kind}">${esc(m.text)}</div>`).join('');
+  $('privateLog').innerHTML = msgs.map(m => {
+    const prefix = m.kind === 'ask' ? '你：' : (m.kind === 'answer' || m.kind === 'storyteller' ? '说书人：' : '');
+    return `<div class="pmsg ${m.kind}">${prefix}${esc(m.text)}</div>`;
+  }).join('');
   $('privateLog').scrollTop = $('privateLog').scrollHeight;
 }
 function renderSTConsole() {

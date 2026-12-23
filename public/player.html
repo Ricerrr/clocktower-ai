@@ -55,17 +55,24 @@
           <div class="row"><span class="hint" style="margin:0">直接对话对象：</span><select id="chatTarget" class="input" style="width:auto;flex:1"></select></div>
         </div>
 
+        <div id="whisperCard" class="card hidden">
+          <div class="card-head"><h2>玩家私信</h2><span class="pill">仅你与对方可见</span></div>
+          <div id="whisperLog" class="private-log"></div>
+        </div>
+
         <div class="card">
-          <div class="card-head"><h2>私聊说书人</h2><span id="reviewBadge" class="pill">AI 先答 · 说书人核对</span></div>
+          <div class="card-head"><h2>与说书人对话</h2><span id="reviewBadge" class="pill">AI 先答 · 说书人核对</span></div>
           <div id="privateLog" class="private-log"></div>
-          <div class="row"><input id="askInput" class="input grow" placeholder="问规则 / 自己的状态 / 能力裁定"><button id="askBtn" class="btn btn-ghost btn-sm">提交</button></div>
+          <div class="row" style="margin-bottom:0"><input id="askInput" class="input grow" placeholder="问规则 / 自己的状态 / 能力裁定…"><button id="askBtn" class="btn btn-accent btn-sm">发送</button></div>
+          <p class="hint">说书人的回复会实时出现在这里；真人核对模式下，说书人确认后你才会收到答案。</p>
         </div>
 
         <div id="evilBox" class="card hidden" style="border-color:var(--evil)">
           <div class="card-head"><h2 style="color:var(--evil)">邪恶阵营密语室</h2><span class="pill evil">仅邪恶队友可见</span></div>
           <div id="evilMembers" class="hint"></div>
           <div id="evilLog" class="evil-log"></div>
-          <div class="row"><input id="evilInput" class="input grow" placeholder="仅邪恶队友可见…"><button id="evilSend" class="btn btn-danger btn-sm">发送</button></div>
+          <div class="row" style="margin-bottom:0"><input id="evilInput" class="input grow" placeholder="仅邪恶队友可见的密语…"><button id="evilSend" class="btn btn-danger btn-sm">发送</button></div>
+          <p class="hint">首夜邪恶互认后开启（7 人及以上）；说书人默认看不到这里的对话。</p>
         </div>
 
         <div id="actionBar" class="card hidden"></div>

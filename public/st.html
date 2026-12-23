@@ -24,15 +24,18 @@
     <section id="lobby">
       <div class="card">
         <div class="card-head"><h2>1. 选择板子（难度由高到低）</h2><span id="scriptCount" class="pill gold">10 个板子</span></div>
-        <p class="hint">每张卡片标注适合人数与推荐人数；点选后可直接配角开局，也可拍照 / 粘贴板子由 AI 识别生成。</p>
-        <div id="scriptGrid" class="script-grid"></div>
+        <div class="row" style="margin-top:0">
+          <select id="scriptSelect" class="input" style="flex:1;min-width:240px;max-width:460px"></select>
+          <button id="detectBtn" class="btn btn-ghost btn-sm">拍照 / 粘贴识别板子</button>
+        </div>
+        <div id="selectedScriptInfo" class="script-brief"></div>
+        <p class="hint">下拉列表按难度从高到低排列，每项标注适合人数与推荐人数；点选后可直接配角开局，也可拍照 / 粘贴板子由 AI 识别生成。</p>
       </div>
 
       <div class="card">
         <div class="card-head"><h2>2. 开局设置</h2>
-          <div class="row"><button id="detectBtn" class="btn btn-ghost btn-sm">拍照 / 粘贴识别板子</button></div>
+          <div class="row" style="margin:0"></div>
         </div>
-        <div id="selectedScriptInfo" class="hint"></div>
         <div class="row">
           <div style="width:140px"><label class="field-label">玩家人数</label><input id="playerCount" type="number" class="input" value="9"></div>
           <div style="width:260px"><label class="field-label">房间名称</label><input id="roomName" class="input" placeholder="例如：周末圆桌局"></div>
@@ -40,8 +43,8 @@
             <select id="reviewMode" class="input"><option value="human_review">真人说书人核对（AI 先答）</option><option value="auto_ai">纯 AI 自动回答</option></select>
           </div>
         </div>
-        <div class="row"><label class="field-label" style="margin:0">玩家名单（按现实围坐顺序填写）</label></div>
-        <div id="setupPlayers" class="row" style="gap:6px"></div>
+        <div class="row"><label class="field-label" style="margin:0">玩家名单（按现实围坐顺序填写；「特点」点开勾选，不占列表空间）</label></div>
+        <div id="setupPlayers" class="setup-players"></div>
         <div class="row">
           <button id="genNames" class="btn btn-ghost btn-sm">按人数生成</button>
           <button id="addName" class="btn btn-ghost btn-sm">+ 添加</button>
@@ -73,8 +76,20 @@
       <div class="st-grid">
         <div>
           <div class="card">
+            <div class="card-head"><h2>玩家私信 · 与玩家对话</h2><span id="dmPending" class="pill gold">待回复 0</span></div>
+            <p class="hint">玩家发给说书人的提问与能力请求会出现在这里。选一个玩家即可查看对话并直接回复，回复会实时出现在对方手机上；也可以先按「AI 建议回复」再修改。</p>
+            <div class="dm-layout">
+              <div id="dmThreads" class="dm-threads"></div>
+              <div class="dm-conv">
+                <div id="dmLog" class="dm-log"><div class="hint">选择左侧玩家开始对话</div></div>
+                <div class="row" style="margin:0 0 6px"><input id="dmInput" class="input grow" placeholder="以说书人身份回复…"><button id="dmSend" class="btn btn-accent btn-sm">发送</button></div>
+                <div class="row" style="margin:0"><button id="dmAiDraft" class="btn btn-ghost btn-sm">AI 建议回复</button><span class="hint" style="margin:0">AI 只给草稿，由你确认后才发送</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="card">
             <div class="card-head"><h2>AI 草稿 → 真人核对 → 确认发送</h2><span id="pendingCount" class="pill gold">待核对 0</span></div>
-            <p class="hint">玩家提问或使用能力时，AI 先生成草稿；由你核对、改写后点击「确认发送」才会送达玩家。</p>
+            <p class="hint">玩家提问或使用能力时，AI 先生成草稿；由你核对、改写后点击「确认发送」才会送达玩家。也可以直接在上方私信里自由回复（会自动结清该玩家的待核对提问）。</p>
             <div id="approvalList"></div>
           </div>
           <div class="card">
