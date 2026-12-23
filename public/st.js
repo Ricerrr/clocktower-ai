@@ -1,9 +1,12 @@
 'use strict';
+// 被测试台以手机框内嵌（?embed=1&room=GID&key=STKEY）：房间来自地址栏，不读写浏览器里的说书人房间存档
+const ST_QS = new URLSearchParams(location.search);
+const EMBED = ST_QS.has('embed');
 const STRENGTHS = ['信息', '发言', '伪装', '搅局', '保护', '主动', '抗刀'];
 const state = {
   scripts: [], selected: null, count: 9,
-  gameId: localStorage.getItem('ct_st_game') || '',
-  stKey: localStorage.getItem('ct_st_key') || '',
+  gameId: EMBED ? (ST_QS.get('room') || '') : (localStorage.getItem('ct_st_game') || ''),
+  stKey: EMBED ? (ST_QS.get('key') || '') : (localStorage.getItem('ct_st_key') || ''),
   session: localStorage.getItem('ct_st_session') || '',
   view: null, roles: [],
   tab: 'grim', chatTab: 'dm', moreTab: 'sheet',
@@ -83,7 +86,7 @@ $('createRoomBtn').onclick = async () => {
     });
     closeStream();
     state.gameId = j.gameId; state.stKey = j.stKey;
-    localStorage.setItem('ct_st_game', j.gameId); localStorage.setItem('ct_st_key', j.stKey);
+    if (!EMBED) { localStorage.setItem('ct_st_game', j.gameId); localStorage.setItem('ct_st_key', j.stKey); }
     state.dmPlayer = ''; state.dmSig = ''; state.dmThreadsSig = ''; state.statusSig = ''; state.sheetSig = '';
     applyView(j.view);
     startStream();
@@ -213,7 +216,7 @@ function exitRoom() {
   closeStream();
   state.gameId = ''; state.stKey = ''; state.view = null; state.viewSig = '';
   state.dmSig = ''; state.dmThreadsSig = ''; state.statusSig = ''; state.sheetSig = '';
-  localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key');
+  if (!EMBED) { localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key'); }
   showScreen('lobby');
 }
 
@@ -292,6 +295,8 @@ function stopHotRefresh() {
 }
 function startStream() {
   startHotRefresh(); // 无论 SSE 是否可用，都定时自动刷新兜底
+  // 测试台内嵌多个手机框时，只走热刷新：浏览器同域最多约 6 条长连接，多个 SSE 会互相占满导致卡住
+  if (EMBED) return;
   if (state.stream || !state.gameId || !state.stKey) return;
   state.stream = connectStream(
     `/api/games/${state.gameId}/stream?role=st&key=${encodeURIComponent(state.stKey)}`,
@@ -569,7 +574,7 @@ function renderDM() {
     $('dmThreads').querySelectorAll('.dm-chip').forEach(el => {
       el.onclick = () => {
         state.dmPlayer = el.dataset.pid;
-        localStorage.setItem('ct_st_dm', state.dmPlayer);
+        if (!EMBED) localStorage.setItem('ct_st_dm', state.dmPlayer);
         state.dmSig = ''; state.dmThreadsSig = '';
         renderDM(); $('dmInput').focus();
       };
@@ -796,6 +801,7 @@ async function ensureStAuth() {
   return false;
 }
 async function bootMain() {
+  if (EMBED) ['changePwBtn', 'stLogoutBtn', 'waitBack', 'backLobby'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
   $('lanInfo').textContent = `局域网：${shareBase()}`;
   const defaultId = state.scripts.find(s => s.id === 'trouble_brewing')?.id || state.scripts[0]?.id;
   if (defaultId && !state.selected) selectScript(defaultId);
@@ -807,7 +813,7 @@ async function bootMain() {
       startStream();
     } catch (e) {
       state.gameId = ''; state.stKey = ''; state.view = null;
-      localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key');
+      if (!EMBED) { localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key'); }
       showScreen('lobby');
     }
   } else showScreen('lobby');

@@ -1,4 +1,7 @@
 'use strict';
+// 被测试台以手机框内嵌（?embed=1&room=GID&token=...）：只用地址栏里的座位令牌，不读写本机玩家存档，多个机器人互不串号
+const PL_QS = new URLSearchParams(location.search);
+const EMBED = PL_QS.has('embed');
 const state = {
   gameId: '', playerId: '', seat: 0, token: '', view: null, script: null, scriptId: '',
   tab: 'table', chatTab: 'public',
@@ -475,6 +478,8 @@ function applyViewIfChanged(view) {
 }
 function startStream() {
   startPolling(); // 热刷新始终开启，不依赖 SSE
+  // 测试台内嵌多个机器人手机框时只走热刷新，避免浏览器同域 SSE 长连接数被占满
+  if (EMBED) return;
   if (state.stream || !state.gameId || !state.playerId) return;
   state.stream = connectStream(
     `/api/games/${state.gameId}/stream?role=player&playerId=${encodeURIComponent(state.playerId)}&token=${encodeURIComponent(state.token || '')}`,
@@ -500,10 +505,10 @@ function stopPolling() {
 function kickToLogin(msg) {
   closeStream(); stopPolling();
   state.token = ''; state.view = null; state.viewSig = ''; state.playerId = '';
-  localStorage.removeItem('ct_player_token'); localStorage.removeItem('ct_player_id');
+  if (!EMBED) { localStorage.removeItem('ct_player_token'); localStorage.removeItem('ct_player_id'); }
   showScreen('join');
   $('inRoom').value = state.gameId || '';
-  $('inName').value = localStorage.getItem('ct_player_name') || '';
+  $('inName').value = EMBED ? '' : (localStorage.getItem('ct_player_name') || '');
   $('inPin').value = '';
   toast(msg || '登录已失效，请用名字+密码重新登录');
   setTimeout(() => { const el = $('inPin'); if (el) el.focus(); }, 80);
@@ -580,10 +585,12 @@ async function enterRoom(room, name, token, pin) {
   state.gameId = room; state.playerId = r.playerId; state.seat = r.seat; state.token = r.token;
   state.round = 0; state.view = null; state.viewSig = ''; state.script = null; state.scriptId = '';
   resetLocalCaches();
-  localStorage.setItem('ct_player_room', room);
-  localStorage.setItem('ct_player_id', r.playerId);
-  localStorage.setItem('ct_player_token', r.token);
-  if (name || r.name) localStorage.setItem('ct_player_name', name || r.name);
+  if (!EMBED) {
+    localStorage.setItem('ct_player_room', room);
+    localStorage.setItem('ct_player_id', r.playerId);
+    localStorage.setItem('ct_player_token', r.token);
+    if (name || r.name) localStorage.setItem('ct_player_name', name || r.name);
+  }
   applyView(r.view);
   startStream(); startPolling();
   toast(r.relogin && !token ? `欢迎回来，已进入 ${r.seat} 号座位` : `已入座 ${r.seat}号`);
@@ -603,6 +610,16 @@ bindModal();
   try {
     await loadConfig();
     const q = new URLSearchParams(location.search);
+    if (EMBED) {
+      // 测试台手机框：直接用地址栏里的房间号 + 机器人令牌进入，不碰本机存档
+      const eroom = q.get('room') || '', etoken = q.get('token') || '';
+      $('inRoom').value = eroom;
+      if (eroom && etoken) {
+        try { await enterRoom(eroom, '', etoken); return; } catch (e) { toast('进入测试房间失败：' + e.message); }
+      }
+      showScreen('join');
+      return;
+    }
     const storedRoom = localStorage.getItem('ct_player_room') || '';
     const room = q.get('room') || storedRoom;
     const qToken = q.get('token') || '';
