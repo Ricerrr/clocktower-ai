@@ -195,6 +195,9 @@ app.post('/api/games/:id/start', wrap((req, res) => {
   const g = requireGame(req.params.id);
   requireST(g, req.body.stKey);
   E.startGame(g);
+  // 开局即按夜序自动执行：自动信息步骤依次结算，遇到玩家技能则自动私信提问并等待（超时默认不用）
+  E.nightAutoRun(g);
+  E.persist();
   ok(res, { view: E.getStorytellerView(g) });
 }));
 
@@ -228,14 +231,20 @@ app.post('/api/games/:id/night/advance', wrap((req, res) => {
   const g = requireGame(req.params.id);
   requireST(g, req.body.stKey);
   const r = E.executeNightStep(g);
+  // 执行完当前步骤后，自动按顺序继续结算后续自动步骤，直到下一位需要选择的玩家或引导步骤
+  E.nightAutoRun(g);
   E.persist();
   ok(res, { result: r, view: E.getStorytellerView(g) });
 }));
 
 app.post('/api/games/:id/night/action', wrap((req, res) => {
   const g = requireGame(req.params.id);
-  const r = E.submitNightAction(g, pid(g, req.body), req.body.targetIds);
-  ok(res, { result: r });
+  const playerId = pid(g, req.body);
+  const r = req.body.skip ? E.skipNightAction(g, playerId) : E.submitNightAction(g, playerId, req.body.targetIds);
+  // 该玩家完成/放弃后，才自动轮到下一位玩家的技能提问
+  E.nightAutoRun(g);
+  E.persist();
+  ok(res, { result: r, view: E.getPlayerView(g, playerId) });
 }));
 
 app.post('/api/games/:id/night/finish', wrap((req, res) => {
@@ -349,6 +358,8 @@ app.post('/api/games/:id/continue', wrap((req, res) => {
   const g = requireGame(req.params.id);
   requireST(g, req.body.stKey);
   E.continueGame(g);
+  E.nightAutoRun(g);
+  E.persist();
   ok(res, { view: E.getStorytellerView(g) });
 }));
 
@@ -356,9 +367,8 @@ app.post('/api/games/:id/evil-chat', wrap((req, res) => {
   const g = requireGame(req.params.id);
   const playerId = pid(g, req.body);
   const p = g.players.find(x => x.id === playerId);
-  if (!g.evilChatOpen) throw new Error('邪恶密语室尚未开启（首夜邪恶互认后开放，5–6 人局不开放）');
   if (!p || E.getScript(g.scriptId).characters[p.roleId]?.alignment !== 'evil')
-    throw new Error('只有邪恶阵营成员可以进入密语室');
+    throw new Error('只有邪恶阵营成员可以进入群聊');
   const text = String(req.body.text || '').trim().slice(0, 500);
   if (!text) throw new Error('消息不能为空');
   E.pushEvil(g, p.id, text);

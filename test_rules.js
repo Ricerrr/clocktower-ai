@@ -340,23 +340,27 @@ t('问答不确认玩家是否中毒/醉酒，不泄露他人身份', () => {
   assert(b.includes('不能透露'));
 });
 
-t('首夜 7 人及以上邪恶互认并开放密语；不足 7 人互不相识', () => {
+t('邪恶阵营从开局起互认并开放群聊（所有人数局）；善良玩家拿不到任何队友信息', () => {
   const mk = n => {
     const players = Array.from({ length: n }, (_, i) => ({ id: 'P' + (i + 1), name: 'P' + (i + 1), profile: { level: 'veteran', strengths: [], prefersEvil: false } }));
     return E.createGame({ scriptId: 'trouble_brewing', players });
   };
   const g6 = mk(6);
   E.executeNightStep(g6);
-  assert.strictEqual(g6.evilChatOpen, false, '6 人局不应开放/不应互认');
+  assert.strictEqual(g6.evilChatOpen, true, '所有人数局都应开放邪恶群聊');
   const evil6 = g6.players.filter(p => g6.script.characters[p.roleId].alignment === 'evil');
-  assert(evil6.every(p => g6.messages.private[p.id].some(m => m.text.includes('不足 7 人'))));
-  assert(!evil6.some(p => g6.messages.private[p.id].some(m => m.text.includes('你的恶魔是'))), '6 人局不得互认');
+  assert(evil6.every(p => g6.messages.private[p.id].some(m => m.text.includes('邪恶阵营'))), '所有邪恶玩家应收到阵营互认信息');
+  const evilView6 = E.getPlayerView(g6, evil6[0].id);
+  assert(Array.isArray(evilView6.evilMembers) && evilView6.evilMembers.some(m => m.roleName), '邪恶玩家视图应直接包含队友角色');
+  const good6 = g6.players.find(p => g6.script.characters[p.roleId].alignment === 'good');
+  const goodView6 = E.getPlayerView(g6, good6.id);
+  assert(goodView6.evilChat === null && goodView6.evilMembers === null, '善良玩家不得看到邪恶群聊与队友角色');
 
   const g8 = mk(8);
   E.executeNightStep(g8);
   assert.strictEqual(g8.evilChatOpen, true);
   const demon = g8.players.find(p => g8.script.characters[p.roleId].type === 'demon');
-  assert(g8.messages.private[demon.id].some(m => m.text.includes('你的爪牙')), '8 人局恶魔应得知爪牙');
+  assert(g8.messages.private[demon.id].some(m => m.text.includes('你的爪牙')), '恶魔应得知爪牙');
 });
 
 t('酒鬼的假身份不在场时，仍会被按假身份“唤醒”并得到假信息', () => {

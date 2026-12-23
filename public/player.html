@@ -62,50 +62,29 @@
   </header>
 
   <div class="m-app" style="padding-bottom:calc(84px + env(safe-area-inset-bottom))">
-    <!-- 左：聊天（公聊 / 玩家私聊 / 问说书人 / 邪恶密语） -->
+    <!-- 左：聊天（微信式左侧会话列表：公聊 / 各玩家 / 说书人 / 邪恶阵营群聊） -->
     <section id="pageP4Chat" class="m-page">
-      <div class="chat-tabs" id="pChatTabs">
-        <button class="chat-tab active" data-pctab="public">公聊</button>
-        <button class="chat-tab" data-pctab="whisper">玩家私聊</button>
-        <button class="chat-tab" data-pctab="st">问说书人</button>
-        <button class="chat-tab evil-tab hidden" data-pctab="evil" id="evilTabBtn">邪恶密语</button>
-      </div>
-      <div class="chat-box" id="pcPublic">
-        <div id="publicLog" class="chat-log"></div>
-        <div class="chat-composer">
-          <input id="publicInput" class="input" placeholder="对所有人发言…">
-          <button id="publicSend" class="btn btn-accent btn-sm">发送</button>
-        </div>
-      </div>
-      <div class="chat-box hidden" id="pcWhisper">
-        <select id="chatTarget" class="input" style="margin-bottom:7px"></select>
-        <div id="whisperLog" class="chat-log"></div>
-        <div class="chat-composer">
-          <input id="whisperInput" class="input" placeholder="只给选中的玩家看…">
-          <button id="whisperSend" class="btn btn-accent btn-sm">发送</button>
-        </div>
-      </div>
-      <div class="chat-box hidden" id="pcSt">
-        <div id="privateLog" class="chat-log"></div>
-        <div class="chat-composer">
-          <input id="askInput" class="input" placeholder="问规则 / 自己的状态 / 能力裁定…">
-          <button id="askBtn" class="btn btn-accent btn-sm">发送</button>
-        </div>
-        <p class="hint" id="reviewHint" style="margin:6px 0 0"></p>
-      </div>
-      <div class="chat-box hidden" id="pcEvil">
-        <div id="evilMembers" class="hint" style="margin:0 0 6px"></div>
-        <div id="evilLog" class="evil-log" style="flex:1;max-height:none;min-height:0"></div>
-        <div class="chat-composer">
-          <input id="evilInput" class="input" placeholder="仅邪恶队友可见…">
-          <button id="evilSend" class="btn btn-danger btn-sm">发送</button>
+      <div class="wx-chat">
+        <aside id="chatSessions" class="wx-sessions"></aside>
+        <div class="wx-main">
+          <div class="wx-head">
+            <b id="chatPeerTitle">公聊</b>
+            <span id="chatPeerSub" class="hint"></span>
+          </div>
+          <div id="evilMembers" class="hint hidden" style="margin:0 0 6px"></div>
+          <div id="chatLog" class="chat-log wx-log"></div>
+          <div class="chat-composer wx-composer">
+            <input id="chatInput" class="input" placeholder="输入消息…" autocomplete="off">
+            <button id="chatSend" class="btn btn-accent btn-sm">发送</button>
+          </div>
+          <p class="hint hidden" id="reviewHint" style="margin:6px 0 0"></p>
         </div>
       </div>
     </section>
 
-    <!-- 中：圆桌 + 我的行动 + 快捷公聊 -->
+    <!-- 中：圆桌 + 自己的角色/阵容 + 我的行动 + 快捷公聊 -->
     <section id="pageP4Table" class="m-page active">
-      <div id="myRoleCompact" class="my-role-compact"></div>
+      <div id="myRoleCompact" class="my-role-panel"></div>
       <div id="actionBar"></div>
       <div id="nightActionBox" class="night-action-card hidden"></div>
       <div id="timerBar"></div>

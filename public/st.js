@@ -567,7 +567,7 @@ function renderNightInfo() {
     let aw = '';
     if (view.night.awaiting) {
       const who = (view.grimoire || []).find(p => p.id === view.night.awaiting.playerId);
-      aw = `<div class="await-card"><b>等待行动：${who ? who.seat + '号 ' + esc(who.name) : '玩家'}</b>${esc(view.night.awaiting.label || '')}</div>`;
+      aw = `<div class="await-card"><b>等待行动：${who ? who.seat + '号 ' + esc(who.name) : '玩家'}</b>${esc(view.night.awaiting.label || '')} · 已自动私信提问，${view.night.awaiting.seconds || 20} 秒内未选择视为不使用技能</div>`;
     } else if (view.night.events?.length) {
       aw = `<div class="hint" style="margin:6px 0 0">${esc(view.night.events.slice(-2).join('；'))}</div>`;
     }

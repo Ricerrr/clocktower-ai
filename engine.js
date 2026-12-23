@@ -266,8 +266,8 @@ function assignRoles(players, script, options = {}) {
 }
 
 function defaultSettings(settings = {}) {
-  // 默认：每人轮流发言 2 分钟，最后 2 分钟自由发言；之后自动进入提名
-  return { speechSeconds: 120, freeSpeechSeconds: 120, discussionSeconds: 120,
+  // 默认：每人轮流发言 2 分钟，最后 2 分钟自由发言；之后自动进入提名；夜间技能选择限时 20 秒
+  return { speechSeconds: 120, freeSpeechSeconds: 120, discussionSeconds: 120, skillChoiceSeconds: 20,
     reviewMode: 'human_review', stCanViewEvilChat: false, ...settings };
 }
 
@@ -306,6 +306,7 @@ function createGame({ scriptId, roomName, players, settings = {}, hostName = '�
       nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
       onBlock: null, tieFloor: null },
     messages: { public: [], evil: [], private: {} },
+    evilChatOpen: true,
     settings: defaultSettings(settings),
     winner: null, winnerReason: '',
     stKey: 'ST' + rand(100000) + '_' + Date.now().toString(36),
@@ -904,7 +905,8 @@ function resetRoundRuntime(g, label) {
     nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
     onBlock: null, tieFloor: null };
   g.messages = { public: [], evil: [], private: {} };
-  g.evilChatOpen = false;
+  // 邪恶阵营从开局起就互认并拥有群聊（玩家端直接显示队友角色与邪恶阵营群聊）
+  g.evilChatOpen = true;
   g.settings.stCanViewEvilChat = false;
   if (label) g.log.push({ at: Date.now(), text: label });
 }
@@ -993,6 +995,56 @@ function buildGuideCard(g, step) {
       : `按夜序唤醒对应玩家，完成能力结算；${mis ? '错误信息格式：'+mis+'。' : ''}${role?.notes ? '注意：'+role.notes+'。' : ''}`
   };
 }
+// 夜晚玩家行动：说书人自动私信提问 + 限时（默认 20 秒）；按夜序等这名玩家完成/超时后再轮到下一位
+function setNightAwaiting(g, a) {
+  const sec = Math.max(3, Number(g.settings?.skillChoiceSeconds) || 20);
+  const now = Date.now();
+  a.seconds = sec;
+  a.startedAt = now;
+  a.deadline = now + sec * 1000;
+  g.night.awaiting = a;
+  const actor = g.players.find(p => p.id === a.playerId);
+  if (actor) {
+    pushPrivate(g, actor.id,
+      `【说书人·技能询问】轮到你行动「${a.label}」：${a.prompt}。\n请在 ${sec} 秒内做出选择；超时未选择将默认不使用本次技能。`,
+      'storyteller', { from: 'storyteller', skillAsk: true, nightStep: a.step, deadline: a.deadline });
+  }
+  return a;
+}
+function skipAwaiting(g, reason = 'skip') {
+  const a = g.night.awaiting;
+  if (!a) return null;
+  const actor = g.players.find(p => p.id === a.playerId);
+  const sec = a.seconds || g.settings?.skillChoiceSeconds || 20;
+  g.night.awaiting = null;
+  g.night.stepIndex++;
+  if (actor) {
+    const text = reason === 'timeout'
+      ? `【说书人】超过 ${sec} 秒未选择，本次「${a.label}」视为未使用技能。`
+      : `【说书人】你放弃了本次「${a.label}」，视为未使用技能。`;
+    pushPrivate(g, actor.id, text, 'storyteller', { from: 'storyteller', skillSkip: true });
+    recordBy(g, actor, 'night_action', { text: `${actor.name}（${actor.seat}号）${reason === 'timeout' ? '超时未选择' : '放弃'}「${a.label}」，本次技能未使用`, secret: true });
+    g.night.events.push(`${actor.name} ${reason === 'timeout' ? '超时未行动（技能未使用）' : '放弃行动（技能未使用）'}`);
+  }
+  return { skipped: true, playerId: a.playerId, reason, label: a.label };
+}
+function skipNightAction(g, playerId) {
+  if (!g.night.awaiting) throw new Error('当前没有待执行的行动');
+  if (g.night.awaiting.playerId !== playerId) throw new Error('还不是你行动');
+  return skipAwaiting(g, 'skip');
+}
+// 自动按夜序推进：依次执行所有可自动步骤，直到需要某位玩家选择、遇到需说书人裁定的引导步骤或夜序结束
+function nightAutoRun(g) {
+  let steps = 0, cards = 0;
+  while (g.phase === 'night' && g.night.stepIndex < g.night.steps.length && steps < 200) {
+    if (g.night.awaiting) break;
+    const r = executeNightStep(g);
+    steps++;
+    if (r && r.card) { cards++; break; } // 引导卡步骤交给说书人手动推进
+  }
+  return { steps, cards, awaiting: g.night.awaiting ? g.night.awaiting.playerId : null,
+    done: g.night.stepIndex >= g.night.steps.length };
+}
 function executeNightStep(g) {
   if (g.phase !== 'night') throw new Error('当前不是夜晚');
   if (g.night.awaiting) throw new Error('正在等待玩家行动');
@@ -1029,18 +1081,14 @@ function executeNightStep(g) {
     const evil = g.players.filter(p => charOf(g, p).alignment === 'evil');
     const demon = evil.find(p => charOf(g, p).type === 'demon');
     const minions = evil.filter(p => charOf(g, p).type === 'minion');
-    if (g.players.length >= 7) {
-      for (const m of minions) {
-        pushPrivate(g, m.id, `【首夜·邪恶阵营】你的恶魔是：${demon ? demon.name + '(' + demon.seat + '号)' : '未知'}\n你的邪恶队友：${minions.filter(x => x.id !== m.id).map(x => x.name + '(' + x.seat + '号)').join('、') || '无'}`, 'night');
-      }
-      if (demon) pushPrivate(g, demon.id, `【首夜·邪恶阵营】你的爪牙：${minions.map(x => x.name + '(' + x.seat + '号)').join('、') || '无'}`, 'night');
-      g.night.events.push('邪恶阵营已互认（7人及以上）');
-    } else {
-      for (const e of evil) pushPrivate(g, e.id, '【首夜·邪恶阵营】本局不足 7 人，按官方规则邪恶阵营互不相识。', 'night');
-      g.night.events.push('5-6人局：邪恶阵营不互认');
+    // 按本产品需求：所有人数局邪恶阵营开局即互认并开放群聊
+    for (const m of minions) {
+      pushPrivate(g, m.id, `【邪恶阵营】你的恶魔是：${demon ? demon.name + '(' + demon.seat + '号)' : '未知'}\n你的邪恶队友：${minions.filter(x => x.id !== m.id).map(x => x.name + '(' + x.seat + '号)').join('、') || '无'}`, 'night');
     }
-    g.evilChatOpen = g.players.length >= 7;
-    record(g, 'night_action', { text: g.evilChatOpen ? '邪恶阵营互认（7人及以上）' : '5-6人局：邪恶阵营互不认', secret: true });
+    if (demon) pushPrivate(g, demon.id, `【邪恶阵营】你的爪牙：${minions.map(x => x.name + '(' + x.seat + '号)').join('、') || '无'}`, 'night');
+    g.night.events.push('邪恶阵营已互认');
+    g.evilChatOpen = true;
+    record(g, 'night_action', { text: '邪恶阵营互认（已开放群聊）', secret: true });
     g.night.stepIndex++;
     return { label: step.label, done: true };
   }
@@ -1142,8 +1190,8 @@ function executeNightStep(g) {
   if (s === 'ravenkeeper') {
     const rk = g.players.find(p => p.roleId === 'ravenkeeper');
     if (rk && !rk.alive && g.night.killedTonight.includes(rk.id) && !isIncapacitated(rk)) {
-      g.night.awaiting = { step: s, label: step.label, playerId: rk.id,
-        prompt: '你在夜晚死去，请选择一名玩家得知其真实身份', options: targetOptions() };
+      setNightAwaiting(g, { step: s, label: step.label, playerId: rk.id,
+        prompt: '你在夜晚死去，请选择一名玩家得知其真实身份', options: targetOptions(), count: 1 });
       return { awaiting: rk.id, label: step.label };
     }
     g.night.stepIndex++; return { skipped: true, label: step.label };
@@ -1159,7 +1207,7 @@ function executeNightStep(g) {
     if (s === 'imp_kill') prompt = '选择一名玩家杀死（选择自己将传给一名爪牙）';
     if (s === 'scarlet_woman_kill') { prompt = '你已成为新恶魔，选择一名玩家杀死'; pid = actor.id; }
     if (s === 'butler') { prompt = '选择除自己以外的一名玩家作为主人'; opts = opts.filter(o => o.id !== actor.id); }
-    g.night.awaiting = { step: s, label: step.label, playerId: pid, prompt, options: opts, count: s === 'fortune_teller' ? 2 : 1 };
+    setNightAwaiting(g, { step: s, label: step.label, playerId: pid, prompt, options: opts, count: s === 'fortune_teller' ? 2 : 1 });
     return { awaiting: pid, label: step.label, prompt };
   }
   g.night.stepIndex++;
@@ -1353,7 +1401,19 @@ function startNominationPhase(g) {
 }
 // 白天计时器：轮流发言超时自动换人；最后自由发言超时自动进入提名。说书人/玩家/后台推送都会调用，幂等。
 function tickGame(g, now = Date.now()) {
-  if (!g || g.phase !== 'day') return false;
+  if (!g) return false;
+  if (g.phase === 'night') {
+    const a = g.night.awaiting;
+    // 夜晚技能选择超时（默认 20 秒）→ 视为未使用技能，自动轮到下一位
+    if (a && a.deadline && now >= a.deadline) {
+      skipAwaiting(g, 'timeout');
+      nightAutoRun(g);
+      saveGames();
+      return true;
+    }
+    return false;
+  }
+  if (g.phase !== 'day') return false;
   const ds = g.dayState;
   if (ds.mode === 'speech' && ds.speechEndsAt && now >= ds.speechEndsAt) {
     g.dayState.speechIndex++;
@@ -1772,9 +1832,10 @@ function getPlayerView(g, playerId) {
       // 只暴露公开字段：绝不能把 incap（中毒/醉酒）等状态带进玩家视图
       publicActions: g.dayState.publicActions.map(a => ({ type: a.type, actorId: a.actorId, targetId: a.targetId || null, declaration: a.declaration || '', hit: !!a.hit }))
     },
-    evilChat: (g.evilChatOpen && charOf(g, p).alignment === 'evil') ? g.messages.evil : null,
-    evilMembers: (g.evilChatOpen && charOf(g, p).alignment === 'evil')
-      ? g.players.filter(x => charOf(g, x).alignment === 'evil').map(x => ({ id: x.id, name: x.name, seat: x.seat, roleName: charOf(g, x).name })) : null
+    // 邪恶阵营从开局起即显示队友真实角色与邪恶群聊；善良玩家完全拿不到这些字段
+    evilChat: charOf(g, p).alignment === 'evil' ? g.messages.evil : null,
+    evilMembers: charOf(g, p).alignment === 'evil'
+      ? g.players.filter(x => charOf(g, x).alignment === 'evil').map(x => ({ id: x.id, name: x.name, seat: x.seat, roleName: charOf(g, x).name, alive: x.alive })) : null
   };
   return view;
 }
@@ -1872,7 +1933,7 @@ function playerChat(g, fromId, text, targetId) {
   if (targetId && targetId !== 'all') {
     const to = g.players.find(p => p.id === targetId);
     if (!to) throw new Error('目标玩家不存在');
-    const entry = { at: Date.now(), kind: 'whisper', from: from.id, fromName: from.name, to: to.id, text: msg };
+    const entry = { at: Date.now(), kind: 'whisper', from: from.id, fromName: from.name, to: to.id, text: msg, raw: msg };
     if (!g.messages.private[from.id]) g.messages.private[from.id] = [];
     if (!g.messages.private[to.id]) g.messages.private[to.id] = [];
     g.messages.private[from.id].push({ ...entry, text: `你 → ${to.seat}号 ${to.name}：${msg}` });
@@ -1985,7 +2046,7 @@ module.exports = {
   listScripts, getScript, saveScript, validateScript, defaultSettings,
   assignRoles, createGame, createRoom, joinRoom, addBot, hashPin, updatePlayerMeta, removeWaitingPlayer, startGame,
   getGame, getPlayerView, getStorytellerView, beginNight, tickGame,
-  executeNightStep, submitNightAction, finishNight,
+  executeNightStep, submitNightAction, skipNightAction, nightAutoRun, finishNight,
   startSpeechPhase, finishSpeech, speak, startNominationPhase, nominate, castVote, settleVote,
   executeNominee, finishNominations, endDay, usePublicAbility, askStoryteller, pushEvil, pushPublic, pushPrivate, persist,
   getKnowledge, searchKnowledge, RULES_KB, ROLE_INDEX, misinfo,

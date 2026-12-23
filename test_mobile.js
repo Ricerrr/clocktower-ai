@@ -61,6 +61,35 @@ function newRoom(cap = 5, scriptId = 'trouble_brewing') {
   ok('startGame：配角、保留令牌、下发角色、拒绝迟到加入');
 }
 
+// ---------- 引擎：夜晚技能顺序提问 + 20 秒超时默认不使用 ----------
+{
+  const players = Array.from({ length: 5 }, (_, i) => ({ id: 'P' + (i + 1), name: '玩家' + (i + 1) }));
+  const g = E.createGame({ scriptId: 'trouble_brewing', players });
+  const setRole = (id, role) => { g.players.find(p => p.id === id).roleId = role; };
+  setRole('P1', 'chef'); setRole('P2', 'poisoner'); setRole('P3', 'monk');
+  setRole('P4', 'imp'); setRole('P5', 'soldier');
+  g.phase = 'night'; g.day = 1;
+  g.night = { stepIndex: 0, steps: [
+    { step: 'poison', label: '投毒者下毒' }, { step: 'monk', label: '僧侣守护' }, { step: 'imp_kill', label: '小恶魔击杀' }
+  ], awaiting: null, events: [], killedTonight: [], executedToday: null };
+  E.nightAutoRun(g);
+  assert(g.night.awaiting && g.night.awaiting.playerId === 'P2', '应自动轮到投毒者并等待其选择');
+  assert(g.night.awaiting.deadline > Date.now() && g.night.awaiting.seconds === 20, '技能选择限时 20 秒');
+  const askMsg = (g.messages.private.P2 || []).find(m => m.skillAsk);
+  assert(askMsg && /20 秒/.test(askMsg.text), '说书人应自动私信提问要选谁');
+  // 超时：默认不使用技能，自动轮到下一位
+  E.tickGame(g, Date.now() + 21000);
+  assert(g.night.awaiting && g.night.awaiting.playerId === 'P3', '超时默认不使用技能并自动轮到下一位（僧侣）');
+  const skipMsg = (g.messages.private.P2 || []).find(m => m.skillSkip);
+  assert(skipMsg && /视为未使用技能/.test(skipMsg.text), '超时后应告知玩家本次技能未使用');
+  // 主动放弃：同样自动轮到下一位
+  E.skipNightAction(g, 'P3'); E.nightAutoRun(g);
+  assert(g.night.awaiting && g.night.awaiting.playerId === 'P4', '放弃后自动轮到恶魔行动');
+  E.submitNightAction(g, 'P4', ['P1']); E.nightAutoRun(g);
+  assert(g.night.stepIndex === g.night.steps.length, '每人完成/放弃后按顺序推进，夜序全部完成');
+  ok('夜晚技能顺序：说书人自动私信提问 → 完成后轮到下一位；20 秒不选默认不使用');
+}
+
 // ---------- 引擎：发言计时（1 号位顺时针 · 每人 2 分钟 · 最后 2 分钟自由发言） ----------
 {
   const players = Array.from({ length: 5 }, (_, i) => ({ id: 'P' + (i + 1), name: '玩家' + (i + 1) }));
