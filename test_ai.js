@@ -5,10 +5,14 @@ const assert = require('assert');
 const E = require('./engine');
 
 const BASE = process.env.BOTC_BASE || 'http://127.0.0.1:3456';
+const AUTH = require('./auth');
+let SESSION = '';
 async function api(path, body, method) {
+  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  if (SESSION) headers['x-st-session'] = SESSION;
   const r = await fetch(BASE + path, {
     method: method || (body ? 'POST' : 'GET'),
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers,
     body: body ? JSON.stringify(body) : undefined
   });
   const j = await r.json().catch(() => ({}));
@@ -266,6 +270,7 @@ const t = (name, fn) => { fn(); passed++; console.log('  ✓ ' + name); };
 
   // ============ 二、HTTP 接口级 ============
   console.log('\n-- HTTP：AI 路由 / 技能结算 / SSE / 续局校验 --');
+  SESSION = (await api('/api/auth/st/login', { password: AUTH.getPassword() })).token;
   const names = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛'];
 
   // 自动回答模式房间：验证规则提问和记录检索可直接送达

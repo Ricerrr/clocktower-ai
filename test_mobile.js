@@ -17,8 +17,8 @@ function newRoom(cap = 5, scriptId = 'trouble_brewing') {
   assert(g.phase === 'waiting' && g.players.length === 0 && g.waiting.capacity === 5, 'createRoom 应进入 waiting 且无人');
   ok('createRoom：先选板子 + 人数，创建等待房间');
 
-  const a = E.joinRoom(g, { name: '阿岚' });
-  const b = E.joinRoom(g, { name: '小满' });
+  const a = E.joinRoom(g, { name: '阿岚', pin: '1234' });
+  const b = E.joinRoom(g, { name: '小满', pin: '2468' });
   assert(a.seat === 1 && b.seat === 2 && a.token && a.token !== b.token, '加入应按顺序给座与独立令牌');
   const again = E.joinRoom(g, { name: '随便', token: a.token });
   assert(again.existed && again.player.id === a.player.id, '凭令牌重连应回到原座位');
@@ -41,9 +41,9 @@ function newRoom(cap = 5, scriptId = 'trouble_brewing') {
   let err = '';
   try { E.startGame(g); } catch (e) { err = e.message; }
   assert(/需要 5-15 名玩家/.test(err), '人数不足不能开始');
-  for (const n of ['老K', '青禾', '子墨']) E.joinRoom(g, { name: n });
+  for (const n of ['老K', '青禾', '子墨']) E.joinRoom(g, { name: n, pin: '1357' });
   let err2 = '';
-  try { E.joinRoom(g, { name: '第七人' }); } catch (e) { err2 = e.message; }
+  try { E.joinRoom(g, { name: '第七人', pin: '2468' }); } catch (e) { err2 = e.message; }
   assert(/房间已满/.test(err2), '超过房间人数上限应拒绝加入');
   ok('startGame 人数校验 + 房间容量限制');
 
@@ -56,7 +56,7 @@ function newRoom(cap = 5, scriptId = 'trouble_brewing') {
   assert(pv2.phase === 'night' && pv2.me.role && pv2.me.role.name, '开始后玩家视图应有自己的角色');
   assert((g.messages.private[a.player.id] || []).some(m => m.kind === 'role'), '开始后应下发角色私信');
   let err3 = '';
-  try { E.joinRoom(g, { name: '迟到的人' }); } catch (e) { err3 = e.message; }
+  try { E.joinRoom(g, { name: '迟到的人', pin: '9999' }); } catch (e) { err3 = e.message; }
   assert(/无法新加入/.test(err3), '开局后不接受新玩家加入');
   ok('startGame：配角、保留令牌、下发角色、拒绝迟到加入');
 }
@@ -131,10 +131,14 @@ function newRoom(cap = 5, scriptId = 'trouble_brewing') {
 
 // ---------- HTTP：真实服务上的手机端流程 ----------
 const BASE = process.env.BOTC_BASE || 'http://127.0.0.1:3456';
+const AUTH = require('./auth');
+let SESSION = '';
 async function api(path, body, method) {
+  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  if (SESSION) headers['x-st-session'] = SESSION;
   const r = await fetch(BASE + path, {
     method: method || (body ? 'POST' : 'GET'),
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers,
     body: body ? JSON.stringify(body) : undefined
   });
   const j = await r.json().catch(() => ({}));
@@ -155,14 +159,17 @@ async function api(path, body, method) {
 
   const { scripts } = await api('/api/scripts');
   const tb = scripts.find(s => s.id === 'trouble_brewing');
+  SESSION = (await api('/api/auth/st/login', { password: AUTH.getPassword() })).token;
   const created = await api('/api/rooms', { scriptId: 'trouble_brewing', playerCount: 5, roomName: '手机流程测试' });
   const gid = created.gameId, stKey = created.stKey;
   assert(created.view.phase === 'waiting' && created.view.waiting.capacity === 5, 'POST /api/rooms 应创建等待房间');
   ok('HTTP：创建等待房间（板子 + 人数）');
 
   const joined = [];
-  for (const name of ['小明', '小红', '小刚', '小美', '小强']) {
-    const j = await api(`/api/games/${gid}/join`, { name });
+  const pins = ['1111', '2222', '3333', '4444', '5555'];
+  const names = ['小明', '小红', '小刚', '小美', '小强'];
+  for (let i = 0; i < names.length; i++) {
+    const j = await api(`/api/games/${gid}/join`, { name: names[i], pin: pins[i] });
     joined.push(j);
     assert(j.token && j.view.phase === 'waiting' && j.view.me.role === null, '加入后返回令牌与等待视图');
   }

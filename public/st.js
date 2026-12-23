@@ -4,6 +4,7 @@ const state = {
   scripts: [], selected: null, count: 9,
   gameId: localStorage.getItem('ct_st_game') || '',
   stKey: localStorage.getItem('ct_st_key') || '',
+  session: localStorage.getItem('ct_st_session') || '',
   view: null, roles: [],
   tab: 'grim', chatTab: 'dm', moreTab: 'sheet',
   dmPlayer: localStorage.getItem('ct_st_dm') || '', dmSig: '', dmThreadsSig: '', dmAiBusy: false,
@@ -31,7 +32,7 @@ function fillLog(box, html, sig) {
   box.scrollTop = box.scrollHeight;
 }
 function showScreen(name) {
-  const map = { lobby: 'screenLobby', wait: 'screenWait', desk: 'screenDesk' };
+  const map = { login: 'screenLogin', lobby: 'screenLobby', wait: 'screenWait', desk: 'screenDesk' };
   Object.entries(map).forEach(([k, id]) => $(id).classList.toggle('hidden', k !== name));
 }
 function setLive(ok) {
@@ -87,7 +88,9 @@ $('createRoomBtn').onclick = async () => {
     applyView(j.view);
     startStream();
     toast('房间已创建，把链接发给玩家吧');
-  } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+  } catch (e) {
+    if (e.code === 'ST_AUTH') showLogin(e.message); else toast(e.message);
+  } finally { btn.disabled = false; }
 };
 
 /* ---------------- 等待房间：邀请 / 备注 / 排座 ---------------- */
@@ -753,6 +756,76 @@ $('detectBtn').onclick = () => {
   };
 };
 
+/* ---------------- 说书人密码登录 ---------------- */
+function showLogin(msg) {
+  try { closeStream(); } catch (e) {}
+  showScreen('login');
+  const err = $('loginErr'); if (err) err.textContent = msg || '';
+  setTimeout(() => { const el = $('stPw'); if (el) el.focus(); }, 60);
+}
+async function ensureStAuth() {
+  if (!state.session) return false;
+  try { const j = await api('/api/auth/st/session'); if (j.valid) return true; } catch (e) {}
+  state.session = ''; localStorage.removeItem('ct_st_session');
+  return false;
+}
+async function bootMain() {
+  $('lanInfo').textContent = `局域网：${shareBase()}`;
+  const defaultId = state.scripts.find(s => s.id === 'trouble_brewing')?.id || state.scripts[0]?.id;
+  if (defaultId && !state.selected) selectScript(defaultId);
+  if (state.gameId && state.stKey) {
+    try {
+      const j = await api(`/api/games/${state.gameId}/st?key=${encodeURIComponent(state.stKey)}`);
+      state.view = null;
+      applyView(j.view);
+      startStream();
+    } catch (e) {
+      state.gameId = ''; state.stKey = ''; state.view = null;
+      localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key');
+      showScreen('lobby');
+    }
+  } else showScreen('lobby');
+}
+$('stLoginBtn').onclick = async () => {
+  const pw = $('stPw').value;
+  if (!pw) { $('loginErr').textContent = '请输入说书人密码'; return; }
+  const btn = $('stLoginBtn'); btn.disabled = true;
+  try {
+    const j = await api('/api/auth/st/login', 'POST', { password: pw });
+    state.session = j.token; localStorage.setItem('ct_st_session', j.token);
+    $('stPw').value = ''; $('loginErr').textContent = '';
+    await bootMain();
+    toast('已进入说书人控制台');
+  } catch (e) { $('loginErr').textContent = e.message; }
+  finally { btn.disabled = false; }
+};
+$('stPw').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('stLoginBtn').click(); } };
+$('stLogoutBtn').onclick = async () => {
+  try { await api('/api/auth/st/logout', 'POST', {}); } catch (e) {}
+  state.session = ''; localStorage.removeItem('ct_st_session');
+  showLogin('已退出登录');
+};
+$('changePwBtn').onclick = () => {
+  showModal('修改说书人密码', `
+    <p class="hint">修改后所有已登录的说书人会话立即失效，需要用新密码重新登录。</p>
+    <label class="field-label">原密码</label><input id="pwOld" type="password" class="input" autocomplete="current-password">
+    <label class="field-label">新密码（4-32 位，不含空格）</label><input id="pwNew" type="password" class="input" autocomplete="new-password">
+    <label class="field-label">确认新密码</label><input id="pwNew2" type="password" class="input" autocomplete="new-password">
+    <div class="row"><button class="btn btn-accent btn-sm" id="pwSave">保存新密码</button></div>`);
+  $('pwSave').onclick = async () => {
+    const o = $('pwOld').value, n = $('pwNew').value, n2 = $('pwNew2').value;
+    if (!o) return toast('请输入原密码');
+    if (n.length < 4 || n.length > 32) return toast('新密码长度需为 4-32 位');
+    if (n !== n2) return toast('两次输入的新密码不一致');
+    try {
+      await api('/api/auth/st/password', 'POST', { oldPassword: o, newPassword: n });
+      closeModal();
+      state.session = ''; localStorage.removeItem('ct_st_session');
+      showLogin('密码已修改，请用新密码重新登录');
+    } catch (e) { toast(e.message); }
+  };
+};
+
 /* ---------------- 初始化 ---------------- */
 async function loadScripts() {
   const j = await api('/api/scripts');
@@ -767,21 +840,8 @@ bindModal();
 (async function init() {
   try {
     await Promise.all([loadConfig(), loadScripts(), loadRoles()]);
-    $('lanInfo').textContent = `局域网：${shareBase()}`;
-    const defaultId = state.scripts.find(s => s.id === 'trouble_brewing')?.id || state.scripts[0]?.id;
-    if (defaultId) selectScript(defaultId);
-    if (state.gameId && state.stKey) {
-      try {
-        const j = await api(`/api/games/${state.gameId}/st?key=${encodeURIComponent(state.stKey)}`);
-        state.view = null;
-        applyView(j.view);
-        startStream();
-      } catch (e) {
-        state.gameId = ''; state.stKey = ''; state.view = null;
-        localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key');
-        showScreen('lobby');
-      }
-    } else showScreen('lobby');
+    if (!(await ensureStAuth())) { showLogin(); return; }
+    await bootMain();
     state.pollTimer = setInterval(() => {
       if (document.visibilityState === 'hidden' || !state.gameId) return;
       if (!state.streamOn && (state.view || !$('screenWait').classList.contains('hidden') || !$('screenDesk').classList.contains('hidden'))) refreshView();

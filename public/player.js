@@ -486,6 +486,17 @@ function startPolling() {
 function stopPolling() {
   if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
 }
+function kickToLogin(msg) {
+  closeStream(); stopPolling();
+  state.token = ''; state.view = null; state.playerId = '';
+  localStorage.removeItem('ct_player_token'); localStorage.removeItem('ct_player_id');
+  showScreen('join');
+  $('inRoom').value = state.gameId || '';
+  $('inName').value = localStorage.getItem('ct_player_name') || '';
+  $('inPin').value = '';
+  toast(msg || '登录已失效，请用名字+密码重新登录');
+  setTimeout(() => { const el = $('inPin'); if (el) el.focus(); }, 80);
+}
 async function refreshView() {
   if (!state.gameId || !state.playerId) return;
   if (state.refreshing) return;
@@ -494,7 +505,10 @@ async function refreshView() {
     const j = await api(`/api/games/${state.gameId}/player/${encodeURIComponent(state.playerId)}?token=${encodeURIComponent(state.token)}`);
     applyView(j.view);
     startStream(); startPolling();
-  } catch (e) { toast('连接失败：' + e.message); } finally { state.refreshing = false; }
+  } catch (e) {
+    if (e.code === 'PLAYER_AUTH' || e.code === 'FORBIDDEN') kickToLogin('登录已失效（可能已在其他设备登录）：请用名字+座位密码重新登录');
+    else toast('连接失败：' + e.message);
+  } finally { state.refreshing = false; }
 }
 
 /* ---------------- 聊天与提问 ---------------- */
@@ -547,9 +561,9 @@ $('abilityApplyBtn').onclick = () => {
 };
 
 /* ---------------- 加入 / 重连 ---------------- */
-async function enterRoom(room, name, token) {
+async function enterRoom(room, name, token, pin) {
   closeStream(); stopPolling();
-  const r = await api(`/api/games/${encodeURIComponent(room)}/join`, 'POST', { name, token: token || undefined });
+  const r = await api(`/api/games/${encodeURIComponent(room)}/join`, 'POST', { name, pin: pin || undefined, token: token || undefined });
   state.gameId = room; state.playerId = r.playerId; state.seat = r.seat; state.token = r.token;
   state.round = 0; state.view = null; state.script = null; state.scriptId = '';
   resetLocalCaches();
@@ -559,15 +573,17 @@ async function enterRoom(room, name, token) {
   if (name || r.name) localStorage.setItem('ct_player_name', name || r.name);
   applyView(r.view);
   startStream(); startPolling();
-  toast(`已入座 ${r.seat}号`);
+  toast(r.relogin && !token ? `欢迎回来，已进入 ${r.seat} 号座位` : `已入座 ${r.seat}号`);
 }
 $('joinBtn').onclick = async () => {
-  const room = $('inRoom').value.trim(), name = $('inName').value.trim();
+  const room = $('inRoom').value.trim(), name = $('inName').value.trim(), pin = $('inPin').value.trim();
   if (!room) return toast('请输入房间号');
   if (!name) return toast('请输入你的名字');
-  try { await enterRoom(room, name, ''); } catch (e) { toast(e.message); }
+  if (!/^\d{4,8}$/.test(pin)) return toast('请输入 4-8 位数字座位密码');
+  try { await enterRoom(room, name, '', pin); $('inPin').value = ''; } catch (e) { toast(e.message); }
 };
-$('inName').onkeydown = e => { if (e.key === 'Enter') $('joinBtn').click(); };
+$('inPin').onkeydown = e => { if (e.key === 'Enter') $('joinBtn').click(); };
+$('inName').onkeydown = e => { if (e.key === 'Enter') $('inPin').focus(); };
 $('inRoom').onkeydown = e => { if (e.key === 'Enter') $('inName').focus(); };
 bindModal();
 (async function init() {
@@ -582,9 +598,9 @@ bindModal();
     $('inRoom').value = room || '';
     $('inName').value = storedName;
     if (room && token) {
-      try { await enterRoom(room, storedName, token); return; } catch (e) { /* 令牌失效则显示加入页 */ }
+      try { await enterRoom(room, storedName, token); return; } catch (e) { /* 令牌失效则显示登录页，用名字+密码重新登录 */ }
     }
     showScreen('join');
-    if (!room) $('inRoom').focus(); else $('inName').focus();
+    if (!room) $('inRoom').focus(); else if (storedName && room === storedRoom) $('inPin').focus(); else $('inName').focus();
   } catch (e) { toast('初始化失败：' + e.message); }
 })();

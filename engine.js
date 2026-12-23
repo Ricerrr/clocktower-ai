@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const SCRIPTS_DIR = path.join(__dirname, 'scripts');
 const KNOWLEDGE_DIR = path.join(__dirname, 'knowledge');
@@ -373,24 +374,51 @@ function createRoom({ scriptId, roomName, playerCount, settings = {}, hostName =
   saveGames();
   return g;
 }
-function joinRoom(g, { name, token } = {}) {
-  // 已加入过的玩家凭令牌重连
+function hashPin(roomId, pin) {
+  return crypto.createHash('sha256').update('ct-pin:' + roomId + ':' + String(pin)).digest('hex');
+}
+function newPlayerToken() {
+  return 'T' + rand(1e9).toString(36) + '_' + Date.now().toString(36).slice(-4);
+}
+/**
+ * 玩家账号加入 / 登录：
+ *  - 昵称 + 4-8 位数字密码是玩家在房间里的唯一账号；首次加入创建账号并落座，之后必须「同名 + 同密码」才能重新进入自己的座位
+ *  - 已持令牌（同一台手机）直接凭令牌重连，不需要再输密码
+ *  - 昵称已被别人占用且密码不匹配时拒绝，防止玩家端互相进入对方视角
+ */
+function joinRoom(g, { name, pin, token } = {}) {
+  // 1) 已加入过的玩家凭令牌重连
   if (token) {
     const found = g.players.find(p => g.playerTokens[p.id] === token);
-    if (found) return { player: found, token, existed: true, seat: found.seat };
+    if (found) return { player: found, token, existed: true, seat: found.seat, relogin: true };
   }
-  if (g.phase !== 'waiting') throw new Error('对局已开始，无法新加入；请向说书人索取你的座位链接');
   const nm = String(name || '').trim().slice(0, 16);
   if (!nm) throw new Error('请输入你的名字');
+  const pinStr = String(pin == null ? '' : pin).trim();
+  const existing = g.players.find(p => p.name === nm);
+  if (existing) {
+    if (existing.isBot || !existing.pinHash) throw new Error('该昵称已被占用，请换一个名字');
+    if (!/^\d{4,8}$/.test(pinStr)) throw new Error('请输入 4-8 位数字密码（入座时设置的那个）');
+    if (hashPin(g.id, pinStr) !== existing.pinHash) throw new Error('该昵称已入座，密码不正确；不能进入别人的座位');
+    // 账号密码正确：签发新令牌（旧设备上的令牌随即失效，防止一号多端同时冒用）
+    const nt = newPlayerToken();
+    g.playerTokens[existing.id] = nt;
+    existing.lastLoginAt = Date.now();
+    saveGames();
+    return { player: existing, token: nt, existed: true, seat: existing.seat, relogin: true };
+  }
+  if (g.phase !== 'waiting') throw new Error('对局已开始，无法新加入；请用入座时的「名字 + 密码」登录自己的座位');
+  if (!/^\d{4,8}$/.test(pinStr)) throw new Error('请设置 4-8 位数字密码（保护你的座位，换手机登录也要用）');
   const cap = g.waiting?.capacity || g.script.maxPlayers;
   if (g.players.length >= cap) throw new Error(`房间已满（最多 ${cap} 人）`);
   // 自动坐进最小的空位，之后说书人可以按现实圆桌重新排序/备注
   const taken = new Set(g.players.map(p => p.seat));
   let seat = 1; while (taken.has(seat)) seat++;
   const id = 'P' + Date.now().toString(36) + rand(99).toString(36);
-  const tk = 'T' + rand(1e9).toString(36) + '_' + Date.now().toString(36).slice(-4);
+  const tk = newPlayerToken();
   const p = {
-    id, name: nm, remark: '', seat,
+    id, name: nm, remark: '', seat, isBot: false,
+    pinHash: hashPin(g.id, pinStr),
     profile: { level: 'veteran', strengths: [], prefersEvil: false },
     roleId: null, displayedRoleId: null, alive: true, poisoned: false, drunk: false, protected: false,
     ghostVote: true, abilityUsed: false, masterId: null, demonRedeemed: false, statuses: [], derived: null
@@ -400,6 +428,35 @@ function joinRoom(g, { name, token } = {}) {
   g.log.push({ at: Date.now(), text: `${nm} 加入了房间（${seat} 号位）` });
   saveGames();
   return { player: p, token: tk, existed: false, seat };
+}
+/** 测试台：在等待房间添加一个测试机器人（占座、发独立令牌、无密码账号，不可被玩家登录冒用） */
+function addBot(g, opts = {}) {
+  if (g.phase !== 'waiting') throw new Error('仅在等待开局前可以添加机器人');
+  const cap = g.waiting?.capacity || g.script.maxPlayers;
+  if (g.players.length >= cap) throw new Error(`房间已满（最多 ${cap} 人）`);
+  const taken = new Set(g.players.map(p => p.name));
+  let nm;
+  if (opts.name && String(opts.name).trim()) {
+    nm = String(opts.name).trim().slice(0, 16);
+    if (taken.has(nm)) throw new Error('昵称已存在');
+  } else {
+    let n = 1; do { nm = '机器人' + n++; } while (taken.has(nm));
+  }
+  const takenSeats = new Set(g.players.map(p => p.seat));
+  let seat = 1; while (takenSeats.has(seat)) seat++;
+  const id = 'B' + Date.now().toString(36) + rand(99).toString(36);
+  const tk = newPlayerToken();
+  const p = {
+    id, name: nm, remark: '测试机器人', seat, isBot: true, pinHash: null,
+    profile: { level: 'veteran', strengths: [], prefersEvil: false },
+    roleId: null, displayedRoleId: null, alive: true, poisoned: false, drunk: false, protected: false,
+    ghostVote: true, abilityUsed: false, masterId: null, demonRedeemed: false, statuses: [], derived: null
+  };
+  g.players.push(p);
+  g.playerTokens[id] = tk;
+  g.log.push({ at: Date.now(), text: `添加测试机器人：${nm}（${seat} 号位）` });
+  saveGames();
+  return { player: p, token: tk, seat };
 }
 function updatePlayerMeta(g, playerId, patch = {}) {
   if (g.phase !== 'waiting') throw new Error('仅在等待开局前可调整备注与座位');
@@ -1733,7 +1790,7 @@ function getStorytellerView(g) {
         minPlayers: g.script.minPlayers, maxPlayers: g.script.maxPlayers,
         canStart: n >= g.script.minPlayers && n <= g.script.maxPlayers },
       grimoire: players.map(p => ({
-        id: p.id, name: p.name, remark: p.remark || '', seat: p.seat, profile: p.profile,
+        id: p.id, name: p.name, remark: p.remark || '', seat: p.seat, isBot: !!p.isBot, profile: p.profile,
         roleId: null, roleName: '', alignment: '', type: '', displayedRoleId: null, displayedRoleName: '',
         alive: true, poisoned: false, drunk: false, protected: false, abilityUsed: false,
         ghostVote: true, masterId: null, statuses: [], statusCheck: null, derived: null
@@ -1750,7 +1807,7 @@ function getStorytellerView(g) {
     winner: g.winner, winnerReason: g.winnerReason, stKey: g.stKey,
     assignmentReport: g.assignmentReport, evilChatOpen: !!g.evilChatOpen,
     grimoire: g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({
-      id: p.id, name: p.name, remark: p.remark || '', seat: p.seat, profile: p.profile,
+      id: p.id, name: p.name, remark: p.remark || '', seat: p.seat, isBot: !!p.isBot, profile: p.profile,
       roleId: p.roleId, roleName: charOf(g, p).name, alignment: charOf(g, p).alignment, type: charOf(g, p).type,
       displayedRoleId: p.displayedRoleId, displayedRoleName: p.displayedRoleId ? (g.script.characters[p.displayedRoleId]?.name || '') : '',
       alive: p.alive, poisoned: p.poisoned, drunk: p.drunk,
@@ -1788,11 +1845,12 @@ function persist() { saveGames(); }
 
 // ---------------- 双端：座次、玩家对话与说书人核对 ----------------
 function resolvePlayer(g, body = {}) {
-  if (body.token) {
-    const found = g.players.find(p => g.playerTokens[p.id] === body.token);
-    if (found) return found.id;
-  }
-  return body.playerId;
+  // 只按令牌解析：不再回退到 body.playerId，避免知道座位/玩家 id 就能冒充他人
+  if (!body || !body.token) return null;
+  const found = g.players.find(p => g.playerTokens[p.id] === body.token);
+  if (!found) return null;
+  if (body.playerId && body.playerId !== found.id) throw new Error('玩家身份不匹配：不能操作他人座位');
+  return found.id;
 }
 function reorderSeats(g, order) {
   if (!Array.isArray(order) || order.length !== g.players.length) throw new Error('座次顺序需包含全部玩家');
@@ -1925,7 +1983,7 @@ function stateSig(g) {
 
 module.exports = {
   listScripts, getScript, saveScript, validateScript, defaultSettings,
-  assignRoles, createGame, createRoom, joinRoom, updatePlayerMeta, removeWaitingPlayer, startGame,
+  assignRoles, createGame, createRoom, joinRoom, addBot, hashPin, updatePlayerMeta, removeWaitingPlayer, startGame,
   getGame, getPlayerView, getStorytellerView, beginNight, tickGame,
   executeNightStep, submitNightAction, finishNight,
   startSpeechPhase, finishSpeech, speak, startNominationPhase, nominate, castVote, settleVote,

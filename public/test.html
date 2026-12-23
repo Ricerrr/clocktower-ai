@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>机器人测试台 · 染·钟楼谜团</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="dual.css">
+  <link rel="stylesheet" href="test.css">
+</head>
+<body class="t-body">
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">✦</div>
+    <div><div class="brand-title">机器人测试台</div><div class="brand-sub">添加机器人 · 观察每个机器人的玩家视角 · 快速推演整局流程</div></div>
+  </div>
+  <div class="topbar-right">
+    <span id="authState" class="pill">说书人未登录</span>
+    <button id="logoutBtn" class="btn btn-ghost btn-sm hidden">退出说书人登录</button>
+    <a class="btn btn-ghost btn-sm" href="st.html">说书人端</a>
+    <a class="btn btn-ghost btn-sm" href="player.html">玩家端</a>
+  </div>
+</header>
+
+<main class="t-main">
+  <!-- 登录 -->
+  <section id="tLogin" class="card t-login hidden">
+    <div class="card-head"><h2>说书人密码登录</h2><span class="pill">与 /st.html 同一个密码</span></div>
+    <p class="hint">测试台需要说书人权限才能创建房间、添加机器人、推动流程。密码在服务端控制台 / <code>data/auth.json</code> 中（也可用环境变量 <code>BOTC_ST_PASSWORD</code> 指定）。</p>
+    <div class="row">
+      <input id="tPw" type="password" class="input grow" placeholder="请输入说书人密码" autocomplete="current-password">
+      <button id="tLoginBtn" class="btn btn-accent">登录</button>
+    </div>
+    <div id="tLoginErr" class="hint t-err"></div>
+  </section>
+
+  <!-- 创建测试房间 -->
+  <section id="tSetup" class="card hidden">
+    <div class="card-head"><h2>1. 创建测试房间</h2><span class="pill gold">先选板子 → 再选人数</span></div>
+    <div class="t-setup-grid">
+      <label class="t-field"><span>板子</span><select id="tScript" class="input"></select></label>
+      <label class="t-field"><span>人数（容量）</span>
+        <span class="t-stepper"><button id="tMinus" class="btn btn-sm">−</button><b id="tCount">5</b><button id="tPlus" class="btn btn-sm">+</button></span>
+      </label>
+      <label class="t-field"><span>房间名（可选）</span><input id="tRoomName" class="input" placeholder="例如：机器人测试局"></label>
+      <button id="tCreate" class="btn btn-accent">创建房间并开始加机器人</button>
+    </div>
+    <div id="tScriptHint" class="hint"></div>
+  </section>
+
+  <!-- 对局控制台 -->
+  <section id="tGame" class="hidden">
+    <div class="card">
+      <div class="t-gamebar">
+        <div class="t-gameinfo">
+          <b id="tRoomTitle">—</b>
+          <span id="tPhase" class="pill gold">—</span>
+          <span id="tRoomMeta" class="hint" style="margin:0"></span>
+        </div>
+        <div class="row" style="margin:0">
+          <button id="tAddBot" class="btn btn-accent btn-sm">+ 添加机器人</button>
+          <button id="tFillBots" class="btn btn-ghost btn-sm">机器人补满空位</button>
+          <button id="tStart" class="btn btn-accent btn-sm">开始游戏</button>
+          <button id="tNewRoom" class="btn btn-ghost btn-sm">换个房间</button>
+        </div>
+      </div>
+      <div id="tLobby" class="t-lobby"></div>
+      <div id="tStBar" class="t-stbar"></div>
+    </div>
+    <div class="t-bot-head">
+      <h2>机器人视角（实时）</h2>
+      <span class="hint" style="margin:0">每张卡片都是该机器人作为玩家此刻真实收到的视图（不含他人角色/中毒状态）；可在卡片里替它行动。</span>
+    </div>
+    <div id="tBots" class="t-grid"></div>
+    <div id="tBotsEmpty" class="t-empty hidden">还没有机器人：点上方「+ 添加机器人」或「机器人补满空位」。</div>
+  </section>
+</main>
+
+<div id="modal" class="modal hidden"><div class="modal-box"><button id="modalClose" class="modal-x">✕</button><h3 id="modalTitle"></h3><div id="modalBody" class="modal-body"></div></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="shared.js"></script>
+<script src="test.js"></script>
+</body>
+</html>

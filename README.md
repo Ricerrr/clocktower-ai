@@ -22,7 +22,22 @@
 - **与说书人对话**：玩家端气泡式对话；服务端通过 **SSE 实时推送**（状态签名变化即推当前视图，断线自动重连，另有轮询兜底）。真人核对模式下，玩家提问会出现在说书人端的「玩家私信」面板，说书人可点「AI 建议回复」再修改，或直接输入回复，回复实时送达玩家并自动结清该提问的待核对项。
 - **同房间继续下一局**：对局结束后说书人点「同一房间继续下一局」，保留房间号、说书人密钥、玩家手机令牌/座次/画像，清空上一局对话记录与审批队列，重新配角并直接进入新一局首夜；玩家手机端自动收到新角色。
 
-### 实时 AI 与状态同步（本轮新增核心）
+### 账号与权限（说书人密码 / 玩家座位账号）
+- **说书人密码保护**：`/st.html` 打开先停在密码登录页，未登录不能进入控制台，也不能创建房间（`POST /api/rooms`、`POST /api/games`、`POST /api/scripts` 均返回 `401 ST_AUTH`）。
+  - 首次启动自动生成 8 位随机密码，打印在服务端控制台并保存在 `data/auth.json`（不入库）；可用环境变量 `BOTC_ST_PASSWORD` 指定。
+  - 登录后签发 30 天会话令牌（`x-st-session` 头 / 本地 `ct_st_session`），前端所有请求自动携带；可在说书人端「修改说书人密码」改密（校验原密码，改密后所有旧会话立即失效）。
+  - `POST /api/auth/st/login`、`GET /api/auth/st/session`、`POST /api/auth/st/logout`、`POST /api/auth/st/password`；连续输错 8 次锁定 1 分钟。
+- **玩家座位账号（防玩家端互相进入）**：每个座位 = **名字 + 本人设置的 4-8 位数字密码**。
+  - 首次进入须设置数字密码（`pin`），服务端只存 `sha256(roomId:pin)` 哈希，任何视图/日志都不下发。
+  - 别人只知道你的名字也进不了你的座位：同名但密码不符直接拒绝（提示密码不正确）；同名且密码正确才回到原座位，并**换发新令牌**使旧设备令牌立即失效（一号单端）。
+  - 同一台手机会在本地保存令牌，刷新/断线自动免密回到座位；令牌失效时页面自动回到登录页，用「名字 + 密码」重新登录。
+  - **接口层严格隔离**：所有玩家读写接口必须携带有效令牌（`/player/:id`、`/stream` 无令牌或他人令牌一律 403；`/resolve` 只能凭自己的令牌查自己，不能再按座位号套取令牌；带他人 `playerId` + 自己令牌操作会被拒绝）；连续输错密码 10 次锁定 1 分钟。
+- **机器人测试台 `/test.html`**：桌面宽屏调试页，用于无人开局测试与观察视角。
+  - 复用说书人登录态；先选板子与人数创建测试房间 →「+ 添加机器人」或「机器人补满空位」（`POST /api/games/:id/bots`），机器人占真实座位、拥有独立令牌，等待期与真人一样只看到圆桌。
+  - 开始游戏后每张机器人卡片实时展示**该机器人作为玩家真实收到的视图**：自己的角色/阵营/能力、存活与幽灵票、阶段与计时、公开消息、私信/夜间信息、当前提名；并附带原始视角 JSON 便于调试。
+  - 可在卡片里替机器人行动：夜间选择目标提交、发言/结束发言、提名、投赞成或反对、公聊；页面上的说书人快捷控制条可推进夜晚、结束夜晚、开始轮流发言、跳过发言、进入提名、结算投票、结束提名、结束白天、同房间继续下一局。
+
+### 实时 AI 与状态同步
 - **AI 每次都用「当前」快照**：`getAiSnapshot` 每次调用从引擎实时生成座位号、角色、板子、阶段、存活、状态栏、派生字段与本场记录，不使用缓存事实。
 - **按意图路由，不是所有问题都走 AI**：
   | 玩家意图 | 处理方式 | 是否用 AI | 是否经真人核对 |
@@ -94,11 +109,16 @@ npm start
 ```
 Clocktower AI Storyteller running at http://127.0.0.1:3456
 LAN: http://192.168.x.x:3456/st.html  |  http://192.168.x.x:3456/player.html
+----------------------------------------
+说书人控制台密码：xxxxxxxx（可在 data/auth.json 查看，登录后也可在页面修改）
+机器人测试台：http://127.0.0.1:3456/test.html
+----------------------------------------
 ```
 
-1. 说书人打开 `http://<局域网IP>:3456/st.html`，先选板子、再选人数，创建房间。
-2. 玩家手机连同一个 Wi-Fi，扫说书人端等待页上的二维码（或点复制的邀请链接）打开 `/player.html?room=<房间号>`，输入名字即入座；说书人可备注、排座号。
+1. 说书人打开 `http://<局域网IP>:3456/st.html`，输入终端打印的**说书人密码**登录，再选板子、选人数、创建房间（登录后可在下方「修改说书人密码」改密，或设环境变量 `BOTC_ST_PASSWORD`）。
+2. 玩家手机连同一个 Wi-Fi，扫说书人端等待页上的二维码（或点邀请链接）打开 `/player.html?room=<房间号>`，输入**名字 + 自己设置的 4-8 位数字座位密码**入座；说书人可备注、排座号。换手机时用「名字 + 密码」登录原座位，别人只知道名字进不了你的座位。
 3. 说书人点「开始游戏」分配角色并进入首夜；之后按夜晚 → 轮流发言（2 分钟/人）→ 自由发言（2 分钟）→ 提名投票 → 处决入夜循环。
+4. 想先自己试玩？打开 `http://<局域网IP>:3456/test.html`（机器人测试台）：用说书人密码登录 → 创建测试房间 → 添加/补满机器人 → 开始游戏 → 直接观察每个机器人的实时视角，并可替机器人发言、提名、投票、行动。
 
 > 需要让玩家手机访问到你的电脑：保证同一局域网，并在系统防火墙放行 `3456` 端口（或通过 `PORT` 环境变量指定端口）。
 
@@ -108,31 +128,36 @@ LAN: http://192.168.x.x:3456/st.html  |  http://192.168.x.x:3456/player.html
 |---|---|---|
 | `PORT` | 监听端口 | `3456` |
 | `BOTC_HOST` | 监听地址 | `0.0.0.0` |
+| `BOTC_ST_PASSWORD` | 说书人控制台登录密码（设置后覆盖 `data/auth.json` 中的密码，且不能在页面改密） | 首次启动随机生成 8 位并写入 `data/auth.json` |
 | `BOTC_LLM_API_KEY` | OpenAI 兼容 LLM 密钥（启用 AI 表达层与裁定建议） | 未设置 |
 | `BOTC_LLM_BASE_URL` | LLM 接口地址 | `https://api.openai.com/v1` |
 | `BOTC_LLM_MODEL` | LLM 模型名 | `gpt-4o-mini` |
 | `BOTC_VISION_API_KEY` | 视觉模型密钥（开启板子照片识别） | 未设置 |
 | `BOTC_VISION_MODEL` | 视觉模型名 | 同 `BOTC_LLM_MODEL` |
 
-对局数据写入 `data/games.json`（已在 `.gitignore` 忽略，服务启动会自动创建目录）。
+对局数据写入 `data/games.json`，说书人密码与会话写入 `data/auth.json`（均已 `.gitignore` 忽略，服务启动会自动创建目录）。想重置说书人密码：删除 `data/auth.json` 后重启（会重新生成并打印新密码）。
 
 ---
 
 ## 测试
 
 ```bash
-npm test            # 规则闭环 25 项 + 端到端 + 扩展验证 + 手机端流程（无需启动服务）
+npm test            # 规则闭环 25 项 + 端到端 + 扩展验证 + 手机端流程 + 账号权限（HTTP 部分需先 npm start）
 npm run test:ai     # 实时 AI/状态栏/派生字段/本场记录/续局/SSE 测试（需先 npm start）
 npm run test:dual   # 双端局域网真实 HTTP 全链路测试（需先 npm start）
 npm run test:mobile # 手机端等待房间/开始流程/发言计时/圆桌旋转/页面与接口（部分需先 npm start）
+npm run test:auth   # 说书人密码登录、玩家座位账号（名字+数字密码）、令牌隔离、机器人添加与视角（需先 npm start）
 ```
+
+> HTTP 测试会自动读取本机 `data/auth.json`（或环境变量 `BOTC_ST_PASSWORD`）中的说书人密码登录；`test_auth.js` 末尾会测试修改密码并恢复原密码。
 
 | 文件 | 覆盖内容 |
 |---|---|
 | `test_rules.js` | 提名/投票门槛、待定区唯一最高票、平票 `tieFloor`、处决后立即入夜、镇长/圣徒/猩红女巫/善良优先、中毒持续到黄昏、失能者表演、酒鬼假身份、幽灵票、玩家视图不泄露等 25 项 |
 | `test_e2e.js` | 剧本加载、配角器、完整昼夜流程、公开能力、自定义剧本校验 |
 | `test_expanded.js` | 10 板子/116 角色、假信息账本一致性、6 类防套话拦截、AI 裁定与记忆压缩 |
-| `test_mobile.js` | 创建房间/加入/令牌重连/备注与座号互换/等待期信息隔离/开始游戏校验；轮流发言 1 号起顺时针、每人 120s 自动换人、说完进入 120s 自由发言并自动转提名；圆桌旋转（自己恒在最下方且相对座号顺序不变，说书人端 1 号居顶）；页面关键元素与 `/api/rooms`、`/join`、`/lobby/player`、`/start` 真实 HTTP 流程 |
+| `test_mobile.js` | 创建房间/加入（名字+数字密码）/令牌重连/备注与座号互换/等待期信息隔离/开始游戏校验；轮流发言 1 号起顺时针、每人 120s 自动换人、说完进入 120s 自由发言并自动转提名；圆桌旋转（自己恒在最下方且相对座号顺序不变，说书人端 1 号居顶）；页面关键元素与 `/api/rooms`、`/join`、`/lobby/player`、`/start` 真实 HTTP 流程 |
+| `test_auth.js` | 说书人密码：未登录/错误密码被拒、登录换会话、改密后旧会话与旧密码失效；玩家账号：必须设置 4-8 位数字密码、同名错密不能进入、正确密码回到原座位并换发新令牌使旧令牌失效；视图不含密码哈希；无令牌/他人令牌访问 `/player`、`/stream` 一律 403，`/resolve` 不能按座位号套令牌，跨座位操作被拒；机器人：等待期占座/独立令牌/满员拒绝/剔除/开局后禁止添加，机器人走与真人一致的信息隔离视图并能各自读懂自己的视角；`/test.html` 静态资源 |
 | `test_dual.js` | 房间创建、令牌隔离、座次同步、公聊/私聊隔离、AI 草稿审批、密语室开关、首夜全流程、发言跳过、提名投票处决入夜 HTTP 全链路 |
 | `test_ai.js` | 派生字段预计算与自动更新、状态栏与交付瞬间状态判定（中毒假信息一致）、本地技能结算（含间谍/送葬者/死亡失效）、本场记录公开/私密隔离、AI 实时快照、同房间继续下一局、stateSig 变化、HTTP 意图路由、技能接口不泄露真值、SSE 实时推送、续局权限校验 |
 
@@ -142,43 +167,48 @@ npm run test:mobile # 手机端等待房间/开始流程/发言计时/圆桌旋�
 
 ```
 clocktower-ai/
-├── server.js               # Express HTTP 服务与全部 REST API
-├── engine.js               # 规则引擎：配角、魔典、夜序状态机、白天流程、胜负判定、视图网关
+├── auth.js                 # 说书人密码、会话令牌与会话持久化（data/auth.json）
+├── server.js               # Express HTTP 服务与全部 REST API（含登录、加入/账号、机器人、权限校验）
+├── engine.js               # 规则引擎：配角、魔典、夜序状态机、白天流程、胜负判定、视图网关、玩家账号与机器人
 ├── storyteller_ai.js       # AI 助手：短期记忆、防套话、知识检索、可选 LLM 表达层
 ├── script_parser.js        # 剧本解析：文本角色清单 / JSON / 板面代码 / 视觉模型入口
 ├── scripts/                # 10 个剧本定义（角色、夜序、首夜信息、规则备注）
 ├── knowledge/              # 116 角色知识库与说书人规则知识库
 ├── public/
-│   ├── st.html / st.js     # 说书人控制台（手机布局：私信 / 魔典 / 技能 三键）
-│   ├── player.html / player.js # 玩家手机端（等待页 + 聊天 / 圆桌 / 板子 三键）
-│   ├── shared.js           # 圆桌极坐标布局（支持 selfId 旋转）、顶部通知、阶段文案等
+│   ├── st.html / st.js     # 说书人控制台（密码登录 + 手机布局：私信 / 魔典 / 技能 三键）
+│   ├── player.html / player.js # 玩家手机端（名字+数字密码登录 + 等待页 + 聊天 / 圆桌 / 板子 三键）
+│   ├── test.html / test.js / test.css # 机器人测试台（添加机器人、实时观察每个机器人的玩家视角并替其行动）
+│   ├── shared.js           # 圆桌极坐标布局（支持 selfId 旋转）、顶部通知、阶段文案、带会话的 api() 等
 │   ├── mobile.css          # 手机端样式（底部三键、顶部通知栏、底部抽屉弹窗）
-│   ├── dual.css            # 旧版双端样式
+│   ├── dual.css            # 通用组件与双端样式（测试台复用基础样式）
 │   └── index.html / app.js # 单页旧版控制台（兼容保留）
 ├── tools/                  # 知识库与十剧本生成脚本
-└── test_*.js               # 规则 / 端到端 / 扩展 / 双端 / 手机端测试
+└── test_*.js               # 规则 / 端到端 / 扩展 / 双端 / 手机端 / 账号权限测试
 ```
 
 ---
 
 ## 主要 API
 
-所有接口返回 `{ ok: true, ... }` 或 `{ ok: false, error }`；说书人操作需携带 `stKey`，玩家操作需携带各自 `token`。
+所有接口返回 `{ ok: true, ... }` 或 `{ ok: false, error }`。创建房间与说书人操作：先说书人密码登录，请求头携带 `x-st-session`（或请求体/查询参数 `session`），并对具体房间携带 `stKey`。玩家操作必须携带**本人**令牌 `token`（可同时带 `playerId`，但必须与令牌所属玩家一致），缺令牌或冒用他人令牌返回 `403`（`ST_AUTH` 未登录为 `401`）。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/config` | 服务配置、局域网 IP、是否启用 AI/视觉 |
+| GET | `/api/config` | 服务配置、局域网 IP、是否启用 AI/视觉、是否启用说书人密码 |
+| POST | `/api/auth/st/login`、`/logout`、`/password`；GET `/api/auth/st/session` | 说书人密码登录（换 30 天会话令牌，错 8 次锁 1 分钟）、退出、改密（校验原密码并清空全部旧会话）、会话校验 |
 | GET | `/api/scripts`、`/api/scripts/:id` | 剧本列表（含难度/人数）与详情 |
-| POST | `/api/scripts`、`/api/script/parse` | 导入自定义剧本 / 解析文本或图片板子 |
+| POST | `/api/scripts`、`/api/script/parse` | 导入自定义剧本（需说书人登录）/ 解析文本或图片板子 |
 | POST | `/api/assign/preview` | 配角预览（不落盘） |
-| POST | `/api/rooms` | 创建等待房间（选板子 + 人数，返回 `gameId`、`stKey`、等待视图） |
-| POST | `/api/games/:id/join` | 玩家输入名字加入等待房间（空位落座）；带 `token` 可断线重连 |
+| POST | `/api/rooms` | 创建等待房间（需说书人登录；选板子 + 人数，返回 `gameId`、`stKey`、等待视图） |
+| POST | `/api/games/:id/bots` | 测试台添加机器人（等待期；需说书人会话或 `stKey`），返回机器人 `id/seat/token` 与说书人视图 |
+| POST | `/api/games/:id/join` | 玩家用「名字 + 4-8 位数字密码 `pin`」入座；同名同密码登录回原座位并换发新令牌；带 `token` 可免密重连；错 10 次锁 1 分钟 |
 | POST | `/api/games/:id/lobby/player` | 等待期说书人修改玩家备注 / 座号（目标座有人则互换）/ 画像 |
-| POST | `/api/games/:id/lobby/remove` | 等待期移除未开局玩家 |
+| POST | `/api/games/:id/lobby/remove` | 等待期移除未开局玩家（含机器人） |
 | POST | `/api/games/:id/start` | 校验人数后开始游戏：归一化座号、发角色、进首夜 |
-| POST | `/api/games` | 直接创建并配角的房间（旧版接口），返回 `stKey` 与每座位玩家令牌 |
-| GET | `/api/games/:id/player/:playerId` | 玩家视图（严格隔离；等待期为等待专用视图） |
-| GET | `/api/games/:id/st` | 说书人魔典视图 |
+| POST | `/api/games` | 直接创建并配角的房间（旧版接口，需说书人登录），返回 `stKey` 与每座位玩家令牌 |
+| GET | `/api/games/:id/player/:playerId?token=...` | 玩家视图（必须本人令牌；严格隔离；等待期为等待专用视图） |
+| GET | `/api/games/:id/resolve?token=...` | 仅凭本人令牌返回自己的座位与昵称（不再支持按座位号查询） |
+| GET | `/api/games/:id/st?key=...` | 说书人魔典视图（不含玩家密码哈希） |
 | POST | `/api/games/:id/night/advance`、`/night/action`、`/night/finish` | 夜晚推进、提交行动、结束夜晚进黎明 |
 | POST | `/api/games/:id/day/speech/start`、`/day/speech/finish`、`/day/speak`、`/day/speech/next` | 按 1 号位顺时针开始轮流发言（默认 120s/人）、说书人跳过、发言内容、手动下一位 |
 | POST | `/api/games/:id/day/nominations/start`、`/day/nominate`、`/day/vote`、`/day/vote/settle` | 提名、投票、结算待定区 |
@@ -193,7 +223,7 @@ clocktower-ai/
 | POST | `/api/games/:id/st/evil-visibility` | 说书人是否可查看密语室 |
 | POST | `/api/games/:id/skill/query` | 角色技能本地即时结算（不经 AI，仅返回该角色应得信息，不含真值/假值字段） |
 | POST | `/api/games/:id/continue` | 同房间继续下一局（保留房间/玩家/座次/令牌，清空对话与审批，重新配角） |
-| GET | `/api/games/:id/stream` | SSE 实时推送（`role=st&key=...` 或 `role=player&playerId=...&token=...`；状态变化即推 `event: update`） |
+| GET | `/api/games/:id/stream` | SSE 实时推送（`role=st&key=...` 或 `role=player&playerId=...&token=...`，玩家必须带本人令牌，否则 403；状态变化即推 `event: update`） |
 | POST | `/api/games/:id/ai/ask`、GET `/api/ai/stats` | 意图路由问答（`route=skill/own_state/record/identity/rules/st_console`）、AI 统计 |
 | GET | `/api/knowledge`、`/api/knowledge/roles` | 规则知识库与角色知识库 |
 
@@ -204,7 +234,8 @@ clocktower-ai/
 - 凶宅魅影、无名之墓、游园惊梦等复杂板子中，部分特殊角色能力以「说书人裁定卡」呈现，由真人裁定，尚未完全自动化。
 - 实时语音识别暂未接入；发言支持文字，公开声明可用按钮触发并由浏览器 TTS 播报。
 - 板子照片识别需要配置 `BOTC_VISION_API_KEY`；未配置时可粘贴角色清单、剧本 JSON 或板面代码。
-- 数据存储为本地 JSON 文件，面向单机 / 单房间主持场景，未做账号体系与公网部署 hardening。
+- 数据存储为本地 JSON 文件（`data/games.json`、`data/auth.json`），面向单机 / 单房间局域网聚会场景。说书人密码与玩家令牌保护的是「页面与座位入口」，传输仍为局域网 HTTP 明文，未做 HTTPS 与公网部署 hardening，请只在可信局域网内使用。
+- 玩家账号是「房间内昵称 + 4-8 位数字密码」，不是跨房间的全局账号体系；同一房间内昵称唯一，离开房间/换房间需重新入座。
 
 ## License
 

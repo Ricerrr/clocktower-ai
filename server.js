@@ -6,24 +6,58 @@ const path = require('path');
 const E = require('./engine');
 const AI = require('./storyteller_ai');
 const PARSER = require('./script_parser');
+const AUTH = require('./auth');
 
 const app = express();
 app.use(express.json({ limit: '8mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const ok = (res, data) => res.json({ ok: true, ...data });
-const fail = (res, e, code = 400) => res.status(code).json({ ok: false, error: e.message || String(e) });
+const fail = (res, e, code = 400) => {
+  const c = e && e.code;
+  const status = c === 'ST_AUTH' ? 401 : (c === 'PLAYER_AUTH' || c === 'FORBIDDEN') ? 403 : code;
+  res.status(status).json({ ok: false, error: e.message || String(e), ...(c ? { code: c } : {}) });
+};
 const wrap = fn => (req, res) => {
   try { Promise.resolve(fn(req, res)).catch(e => fail(res, e, 500)); }
   catch (e) { fail(res, e); }
 };
 const requireGame = id => { const g = E.getGame(id); if (!g) throw new Error('房间不存在'); return g; };
 const requireST = (g, key) => { if (key !== g.stKey) throw new Error('说书人密钥错误'); };
+// 玩家操作统一严格校验令牌：必须有令牌、令牌必须属于该玩家；声明了 playerId 时也必须一致
 const pid = (g, body) => {
-  const id = E.resolvePlayer(g, body);
-  if (body.token && g.playerTokens?.[id] !== body.token) throw new Error('玩家令牌无效');
+  const b = body || {};
+  if (!b.token) { const e = new Error('玩家身份校验失败：缺少登录令牌'); e.code = 'PLAYER_AUTH'; throw e; }
+  const id = E.resolvePlayer(g, b);
+  if (!id) { const e = new Error('玩家身份校验失败：登录令牌无效或已在其他设备重新登录'); e.code = 'PLAYER_AUTH'; throw e; }
   return id;
 };
+
+// ---------------- 说书人密码登录（进入控制台 / 创建房间都必须先登录） ----------------
+const sessionOf = req => req.headers['x-st-session'] || (req.body && req.body.session) || (req.query && req.query.session) || '';
+function requireSTAuth(req) {
+  if (!AUTH.checkSession(sessionOf(req))) {
+    const e = new Error('说书人控制台未登录或登录已过期，请先输入说书人密码');
+    e.code = 'ST_AUTH';
+    throw e;
+  }
+}
+const loginGuard = new Map(); // ip -> { count, until }
+function loginLocked(ip) {
+  const x = loginGuard.get(ip);
+  if (!x || !x.until) return 0;
+  const left = x.until - Date.now();
+  return left > 0 ? Math.ceil(left / 1000) : 0;
+}
+const joinFails = new Map(); // ip -> { count, until }
+const joinLocked = ip => { const x = joinFails.get(ip); const left = (x && x.until ? x.until - Date.now() : 0); return left > 0 ? Math.ceil(left / 1000) : 0; };
+function recordJoinFail(ip) {
+  const x = joinFails.get(ip) || { count: 0, until: 0 };
+  if (x.until && x.until < Date.now()) { x.count = 0; x.until = 0; }
+  x.count++;
+  if (x.count >= 10) { x.until = Date.now() + 60000; x.count = 0; }
+  joinFails.set(ip, x);
+}
 
 function lanIPs() {
   const out = [];
@@ -50,12 +84,39 @@ const HOST = process.env.BOTC_HOST || '0.0.0.0';
 app.get('/api/config', wrap((req, res) => ok(res, {
   host: HOST, port: PORT, lans: lanIPs(),
   visionEnabled: !!process.env.BOTC_VISION_API_KEY,
-  llmEnabled: !!process.env.BOTC_LLM_API_KEY
+  llmEnabled: !!process.env.BOTC_LLM_API_KEY,
+  stPasswordProtected: true
 })));
+
+app.post('/api/auth/st/login', wrap((req, res) => {
+  const ip = req.ip || req.socket?.remoteAddress || '';
+  const locked = loginLocked(ip);
+  if (locked) throw new Error(`密码错误次数过多，请 ${locked} 秒后再试`);
+  const pw = String(req.body?.password || '');
+  if (!AUTH.checkPassword(pw)) {
+    const x = loginGuard.get(ip) || { count: 0, until: 0 };
+    if (!x.until || x.until < Date.now()) { x.count++; if (x.count >= 8) { x.until = Date.now() + 60000; x.count = 0; } }
+    loginGuard.set(ip, x);
+    throw new Error('说书人密码不正确');
+  }
+  loginGuard.delete(ip);
+  const s = AUTH.createSession();
+  ok(res, { token: s.token, expiresAt: s.expiresAt });
+}));
+app.get('/api/auth/st/session', wrap((req, res) => ok(res, { valid: AUTH.checkSession(sessionOf(req)) })));
+app.post('/api/auth/st/logout', wrap((req, res) => { AUTH.destroySession(sessionOf(req)); ok(res, { loggedOut: true }); }));
+app.post('/api/auth/st/password', wrap((req, res) => {
+  requireSTAuth(req);
+  AUTH.changePassword(String(req.body?.oldPassword || ''), String(req.body?.newPassword || ''));
+  // 修改密码后旧会话全部失效，需要重新登录（当前会话也清掉）
+  AUTH.destroySession(sessionOf(req));
+  ok(res, { changed: true });
+}));
 
 app.get('/api/scripts', wrap((req, res) => ok(res, { scripts: E.listScripts() })));
 app.get('/api/scripts/:id', wrap((req, res) => ok(res, { script: E.getScript(req.params.id) })));
 app.post('/api/scripts', wrap((req, res) => {
+  requireSTAuth(req);
   const s = E.saveScript(req.body);
   E.persist();
   ok(res, { script: s });
@@ -72,6 +133,7 @@ app.post('/api/assign/preview', wrap((req, res) => {
 }));
 
 app.post('/api/games', wrap((req, res) => {
+  requireSTAuth(req);
   const g = E.createGame(req.body);
   ok(res, {
     gameId: g.id, stKey: g.stKey,
@@ -85,15 +147,36 @@ app.post('/api/games', wrap((req, res) => {
 
 // 手机流程：创建等待房间（选板子 → 选人数）→ 玩家凭通用链接自行加入 → 说书人备注/排座 → 开始
 app.post('/api/rooms', wrap((req, res) => {
+  requireSTAuth(req);
   const g = E.createRoom(req.body || {});
   ok(res, { gameId: g.id, stKey: g.stKey, view: E.getStorytellerView(g) });
 }));
+// 玩家用「名字 + 数字密码」加入 / 登录自己的座位（密码错误连续 10 次锁定 1 分钟）
 app.post('/api/games/:id/join', wrap((req, res) => {
+  const ip = req.ip || req.socket?.remoteAddress || '';
+  const locked = joinLocked(ip);
+  if (locked) throw new Error(`尝试次数过多，请 ${locked} 秒后再试`);
   const g = requireGame(req.params.id);
-  const r = E.joinRoom(g, { name: req.body.name, token: req.body.token });
+  let r;
+  try {
+    r = E.joinRoom(g, { name: req.body?.name, pin: req.body?.pin, token: req.body?.token });
+  } catch (e) {
+    if (/密码|昵称/.test(e.message)) recordJoinFail(ip);
+    throw e;
+  }
   ok(res, {
-    playerId: r.player.id, seat: r.player.seat, name: r.player.name, token: r.token, existed: r.existed,
+    playerId: r.player.id, seat: r.player.seat, name: r.player.name, token: r.token, existed: r.existed, relogin: !!r.relogin,
     view: E.getPlayerView(g, r.player.id)
+  });
+}));
+// 测试台：添加机器人（等待期；需要说书人会话或该房间 stKey）
+app.post('/api/games/:id/bots', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  if (req.body?.stKey) requireST(g, req.body.stKey); else requireSTAuth(req);
+  const r = E.addBot(g, { name: req.body?.name });
+  ok(res, {
+    bot: { id: r.player.id, name: r.player.name, seat: r.seat, token: r.token },
+    view: E.getStorytellerView(g), tokens: g.playerTokens
   });
 }));
 app.post('/api/games/:id/lobby/player', wrap((req, res) => {
@@ -117,16 +200,21 @@ app.post('/api/games/:id/start', wrap((req, res) => {
 
 app.get('/api/games/:id/resolve', wrap((req, res) => {
   const g = requireGame(req.params.id);
-  let p = null;
-  if (req.query.token) p = g.players.find(x => g.playerTokens[x.id] === req.query.token);
-  if (!p && req.query.seat) p = g.players.find(x => x.seat === Number(req.query.seat));
-  if (!p) throw new Error('未找到对应座位，请核对房间号与座位号');
-  ok(res, { playerId: p.id, seat: p.seat, name: p.name, token: g.playerTokens[p.id] });
+  // 只允许「凭我自己的令牌查我是谁」；不再接受按座位号查询，避免任何人凭座位号拿到别人的令牌
+  const token = String(req.query.token || '');
+  if (!token) { const e = new Error('缺少玩家令牌；不能通过座位号获取他人令牌'); e.code = 'PLAYER_AUTH'; throw e; }
+  const p = g.players.find(x => g.playerTokens[x.id] === token);
+  if (!p) { const e = new Error('玩家令牌无效'); e.code = 'PLAYER_AUTH'; throw e; }
+  ok(res, { playerId: p.id, seat: p.seat, name: p.name, token });
 }));
 
 app.get('/api/games/:id/player/:playerId', wrap((req, res) => {
   const g = requireGame(req.params.id);
-  if (req.query.token && g.playerTokens?.[req.params.playerId] !== req.query.token) throw new Error('玩家令牌无效');
+  const token = String(req.query.token || '');
+  if (!token) { const e = new Error('需要玩家登录令牌：不能查看他人视角'); e.code = 'PLAYER_AUTH'; throw e; }
+  if (g.playerTokens?.[req.params.playerId] !== token) {
+    const e = new Error('玩家令牌无效：不能查看或操作他人座位'); e.code = 'FORBIDDEN'; throw e;
+  }
   ok(res, { view: E.getPlayerView(g, req.params.playerId) });
 }));
 
@@ -430,7 +518,7 @@ app.get('/api/games/:id/stream', (req, res) => {
   if (role === 'player') {
     playerId = String(req.query.playerId || '');
     if (!g.players.some(p => p.id === playerId)) return res.status(403).json({ ok: false, error: '无效玩家身份' });
-    if (req.query.token && g.playerTokens?.[playerId] !== req.query.token) return res.status(403).json({ ok: false, error: '玩家令牌无效' });
+    if (!req.query.token || g.playerTokens?.[playerId] !== req.query.token) return res.status(403).json({ ok: false, error: '玩家令牌无效：不能订阅他人视角' });
   }
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -474,4 +562,8 @@ if (pushTimer.unref) pushTimer.unref();
 app.listen(PORT, HOST, () => {
   console.log(`Clocktower AI Storyteller running at http://127.0.0.1:${PORT}`);
   for (const ip of lanIPs()) console.log(`LAN: http://${ip}:${PORT}/st.html  |  http://${ip}:${PORT}/player.html`);
+  console.log('----------------------------------------');
+  console.log(`说书人控制台密码：${AUTH.getPassword()}${AUTH.usingEnvPassword() ? '（来自环境变量 BOTC_ST_PASSWORD）' : '（可在 data/auth.json 查看，登录后也可在页面修改）'}`);
+  console.log(`机器人测试台：http://127.0.0.1:${PORT}/test.html`);
+  console.log('----------------------------------------');
 });

@@ -6,10 +6,11 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test_rules.js && node test_e2e.js && node test_expanded.js && node test_mobile.js",
+    "test": "node test_rules.js && node test_e2e.js && node test_expanded.js && node test_mobile.js && node test_auth.js",
     "test:ai": "node test_ai.js",
     "test:dual": "node test_dual.js",
-    "test:mobile": "node test_mobile.js"
+    "test:mobile": "node test_mobile.js",
+    "test:auth": "node test_auth.js"
   },
   "keywords": [
     "blood-on-the-clocktower",

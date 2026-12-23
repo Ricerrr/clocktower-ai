@@ -37,10 +37,21 @@ function fmtCountdown(ms) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+function stSession() {
+  try { return localStorage.getItem('ct_st_session') || ''; } catch (e) { return ''; }
+}
 async function api(path, method = 'GET', body) {
-  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json();
-  if (!j.ok) throw new Error(j.error || '请求失败');
+  const headers = { 'Content-Type': 'application/json' };
+  const s = stSession();
+  if (s) headers['x-st-session'] = s;
+  const r = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  let j;
+  try { j = await r.json(); } catch (e) { throw new Error('服务无响应（HTTP ' + r.status + '）'); }
+  if (!j.ok) {
+    const err = new Error(j.error || '请求失败');
+    err.code = j.code || ''; err.status = r.status;
+    throw err;
+  }
   return j;
 }
 let CONFIG = null;

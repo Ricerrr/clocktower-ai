@@ -1,11 +1,15 @@
 'use strict';
 // 本地局域网双端联机端到端测试（通过真实 HTTP 接口）
 const BASE = process.env.BOTC_BASE || 'http://127.0.0.1:3456';
+const AUTH = require('./auth');
+let SESSION = '';
 
 async function api(path, body, method) {
+  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  if (SESSION) headers['x-st-session'] = SESSION;
   const r = await fetch(BASE + path, {
     method: method || (body ? 'POST' : 'GET'),
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers,
     body: body ? JSON.stringify(body) : undefined
   });
   const j = await r.json().catch(() => ({}));
@@ -35,7 +39,8 @@ const ok = msg => console.log('  ✓ ' + msg);
   assert(scripts.every(s => s.minPlayers && s.maxPlayers && s.recommendedPlayers && s.source), '板子须含人数与来源');
   ok(`10 个板子难度递减：${scripts.map(s => s.name + '(' + s.difficultyLevel + ')').join(' > ')}`);
 
-  // 3. 创建房间（真人核对模式）
+  // 3. 创建房间（真人核对模式；需先说书人密码登录）
+  SESSION = (await api('/api/auth/st/login', { password: AUTH.getPassword() })).token;
   const scriptId = 'trouble_brewing';
   const names = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛'];
   const created = await api('/api/games', {

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#14121b">
   <title>玩家端 · 染·钟楼谜团</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="dual.css">
   <link rel="stylesheet" href="mobile.css">
 </head>
@@ -22,10 +23,12 @@
     <div class="m-card">
       <label class="field-label">房间号</label>
       <input id="inRoom" class="input" placeholder="例如：G1abc…" autocapitalize="off" autocomplete="off">
-      <label class="field-label">你的名字（其他玩家会看到）</label>
-      <input id="inName" class="input" placeholder="例如：阿岚" maxlength="16">
+      <label class="field-label">你的名字（其他玩家会看到，也是你的座位账号）</label>
+      <input id="inName" class="input" placeholder="例如：阿岚" maxlength="16" autocomplete="off">
+      <label class="field-label">座位密码（4-8 位数字）</label>
+      <input id="inPin" class="input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="首次进入请设置；换手机登录要用「名字 + 这个密码」" autocomplete="off">
       <button id="joinBtn" class="btn btn-accent m-big-btn">进入房间</button>
-      <p class="hint">打开说书人发的链接会自动填好房间号；同一 WiFi 下也可以直接输入房间号加入。</p>
+      <p class="hint">每个座位 = 名字 + 你自己的数字密码。别人只知道你的名字也进不了你的座位；同一台手机会记住登录，不需要重复输入。</p>
     </div>
   </div>
 </section>
