@@ -142,3 +142,44 @@ function connectStream(path, onView, onStatus) {
   open();
   return { close() { closed = true; if (es) { try { es.close(); } catch (e) {} es = null; } } };
 }
+
+// 视图签名：视图内容没变就不重复重绘（避免轮询/重复推送造成闪烁或打断输入）
+function viewSignature(view) {
+  if (!view) return '';
+  try { return JSON.stringify(view); } catch (e) { return ''; }
+}
+
+// 热刷新控制器（说书人端 / 玩家端 / 测试台共用）：
+// - 每隔 intervalMs 自动拉一次最新数据（与 SSE 推送互补，SSE 负责即时、热刷新负责定时校准与兜底）
+// - 页面切到后台暂停，回到前台 / 窗口获得焦点 / 网络恢复 / 从缓存恢复时立刻刷新一次
+// - 上一轮还没结束不会并发叠加，结束后自动补一次
+function startAutoRefresh(run, opts = {}) {
+  const ms = Math.max(300, Number(opts.intervalMs) || 2000);
+  let timer = null, stopped = false, busy = false, queued = false;
+  const arm = d => { clearTimeout(timer); if (!stopped) timer = setTimeout(fire, d); };
+  const fire = async () => {
+    if (stopped) return;
+    if (busy) { queued = true; return; }
+    if (document.hidden) { arm(ms); return; }
+    busy = true;
+    try { await run(); } catch (e) {}
+    finally { busy = false; arm(queued ? 0 : ms); queued = false; }
+  };
+  const kick = () => { if (stopped || document.hidden) return; if (busy) queued = true; else arm(0); };
+  const onVis = () => { if (!document.hidden) kick(); };
+  document.addEventListener('visibilitychange', onVis);
+  window.addEventListener('focus', kick);
+  window.addEventListener('online', kick);
+  window.addEventListener('pageshow', kick);
+  arm(ms);
+  return {
+    kick,
+    stop() {
+      stopped = true; clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', kick);
+      window.removeEventListener('online', kick);
+      window.removeEventListener('pageshow', kick);
+    }
+  };
+}

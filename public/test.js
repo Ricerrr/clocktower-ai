@@ -8,7 +8,7 @@ const T = {
   stKey: localStorage.getItem('ct_test_key') || '',
   stView: null, stSig: '', stBarSig: '',
   botViews: {}, cardSig: {},
-  polling: false, pollingOn: false, timer: null,
+  polling: false, pollingOn: false, timer: null, auto: null,
   draft: {} // botId -> 正在输入的内容
 };
 
@@ -568,9 +568,14 @@ function startPolling() {
   stopPolling();
   T.pollingOn = true;
   tick();
-  T.timer = setInterval(tick, 900);
+  // 热刷新：每 0.9s 自动拉一次说书人视图与各机器人视角；切后台暂停，回前台立刻刷新
+  T.auto = startAutoRefresh(tick, { intervalMs: 900 });
 }
-function stopPolling() { T.pollingOn = false; if (T.timer) { clearInterval(T.timer); T.timer = null; } }
+function stopPolling() {
+  T.pollingOn = false;
+  if (T.auto) { T.auto.stop(); T.auto = null; }
+  if (T.timer) { clearInterval(T.timer); T.timer = null; }
+}
 
 /* ---------------- 初始化 ---------------- */
 (async function init() {

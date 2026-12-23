@@ -2,7 +2,7 @@
 const state = {
   gameId: '', playerId: '', seat: 0, token: '', view: null, script: null, scriptId: '',
   tab: 'table', chatTab: 'public',
-  pollTimer: null, stream: null, streamOn: false, refreshing: false,
+  hot: null, stream: null, streamOn: false, refreshing: false, viewSig: '', lastRefreshToast: 0,
   round: 0, skillSig: '', nightSig: '', sheetSig: '', seenDawn: '',
   unreadSeen: { priv: 0, wh: 0, ev: 0 }
 };
@@ -449,6 +449,8 @@ function resetLocalCaches() {
   state.unreadSeen = { priv: 0, wh: 0, ev: 0 };
 }
 function applyView(view) {
+  if (!view) return;
+  state.viewSig = viewSignature(view);
   const prev = state.view && view && state.view.id === view.id ? state.view : null;
   const prevRound = state.round;
   state.view = view;
@@ -465,30 +467,39 @@ function applyView(view) {
     }).catch(() => {});
   }
 }
+// 热刷新/SSE 共用：视图没变就跳过重绘
+function applyViewIfChanged(view) {
+  if (!view) return false;
+  if (state.view && viewSignature(view) === state.viewSig) return false;
+  applyView(view); return true;
+}
 function startStream() {
+  startPolling(); // 热刷新始终开启，不依赖 SSE
   if (state.stream || !state.gameId || !state.playerId) return;
   state.stream = connectStream(
     `/api/games/${state.gameId}/stream?role=player&playerId=${encodeURIComponent(state.playerId)}&token=${encodeURIComponent(state.token || '')}`,
-    view => { state.streamOn = true; setLive(true); applyView(view); },
-    ok => { state.streamOn = !!ok; setLive(!!ok); }
+    view => { state.streamOn = true; setLive(true); applyViewIfChanged(view); },
+    ok => {
+      state.streamOn = !!ok; setLive(!!ok);
+      if (ok && state.hot) state.hot.kick(); // 推送重连后立刻校准一次
+    }
   );
 }
 function closeStream() {
+  stopPolling();
   if (state.stream) { state.stream.close(); state.stream = null; }
   state.streamOn = false; setLive(false);
 }
 function startPolling() {
-  if (state.pollTimer) return;
-  state.pollTimer = setInterval(() => {
-    if (document.visibilityState !== 'hidden' && !state.streamOn) refreshView();
-  }, 4000);
+  if (state.hot) return;
+  state.hot = startAutoRefresh(() => refreshView(true), { intervalMs: 1500 });
 }
 function stopPolling() {
-  if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+  if (state.hot) { state.hot.stop(); state.hot = null; }
 }
 function kickToLogin(msg) {
   closeStream(); stopPolling();
-  state.token = ''; state.view = null; state.playerId = '';
+  state.token = ''; state.view = null; state.viewSig = ''; state.playerId = '';
   localStorage.removeItem('ct_player_token'); localStorage.removeItem('ct_player_id');
   showScreen('join');
   $('inRoom').value = state.gameId || '';
@@ -497,17 +508,19 @@ function kickToLogin(msg) {
   toast(msg || '登录已失效，请用名字+密码重新登录');
   setTimeout(() => { const el = $('inPin'); if (el) el.focus(); }, 80);
 }
-async function refreshView() {
+async function refreshView(silent) {
   if (!state.gameId || !state.playerId) return;
   if (state.refreshing) return;
   state.refreshing = true;
   try {
     const j = await api(`/api/games/${state.gameId}/player/${encodeURIComponent(state.playerId)}?token=${encodeURIComponent(state.token)}`);
-    applyView(j.view);
-    startStream(); startPolling();
+    applyViewIfChanged(j.view);
   } catch (e) {
     if (e.code === 'PLAYER_AUTH' || e.code === 'FORBIDDEN') kickToLogin('登录已失效（可能已在其他设备登录）：请用名字+座位密码重新登录');
-    else toast('连接失败：' + e.message);
+    else if (!silent && Date.now() - state.lastRefreshToast > 6000) {
+      state.lastRefreshToast = Date.now();
+      toast('连接失败：' + e.message);
+    }
   } finally { state.refreshing = false; }
 }
 
@@ -565,7 +578,7 @@ async function enterRoom(room, name, token, pin) {
   closeStream(); stopPolling();
   const r = await api(`/api/games/${encodeURIComponent(room)}/join`, 'POST', { name, pin: pin || undefined, token: token || undefined });
   state.gameId = room; state.playerId = r.playerId; state.seat = r.seat; state.token = r.token;
-  state.round = 0; state.view = null; state.script = null; state.scriptId = '';
+  state.round = 0; state.view = null; state.viewSig = ''; state.script = null; state.scriptId = '';
   resetLocalCaches();
   localStorage.setItem('ct_player_room', room);
   localStorage.setItem('ct_player_id', r.playerId);

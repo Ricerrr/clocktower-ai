@@ -8,7 +8,7 @@ const state = {
   view: null, roles: [],
   tab: 'grim', chatTab: 'dm', moreTab: 'sheet',
   dmPlayer: localStorage.getItem('ct_st_dm') || '', dmSig: '', dmThreadsSig: '', dmAiBusy: false,
-  statusSig: '', sheetSig: '', stream: null, streamOn: false, pollTimer: null
+  statusSig: '', sheetSig: '', stream: null, streamOn: false, viewSig: '', hot: null, lastRefreshToast: 0
 };
 
 /* ---------------- 基础渲染工具 ---------------- */
@@ -211,7 +211,7 @@ $('backLobby').onclick = exitRoom;
 function exitRoom() {
   if (!confirm('退出当前房间？房间会保留在服务端，但需要房间号和密钥才能回来。')) return;
   closeStream();
-  state.gameId = ''; state.stKey = ''; state.view = null;
+  state.gameId = ''; state.stKey = ''; state.view = null; state.viewSig = '';
   state.dmSig = ''; state.dmThreadsSig = ''; state.statusSig = ''; state.sheetSig = '';
   localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key');
   showScreen('lobby');
@@ -219,11 +219,19 @@ function exitRoom() {
 
 /* ---------------- 视图路由 + 通知栏 ---------------- */
 function applyView(view) {
+  if (!view) return;
+  state.viewSig = viewSignature(view);
   const prev = state.view && view && state.view.id === view.id ? state.view : null;
   state.view = view;
   detectNotifs(prev, view);
   if (view.phase === 'waiting') { showScreen('wait'); renderWaiting(); return; }
   showScreen('desk'); renderDesk();
+}
+// 热刷新/SSE 共用：视图没变就跳过重绘
+function applyViewIfChanged(view) {
+  if (!view) return false;
+  if (state.view && viewSignature(view) === state.viewSig) return false;
+  applyView(view); return true;
 }
 function detectNotifs(prev, view) {
   if (!prev || !view || prev.id !== view.id) return;
@@ -274,25 +282,43 @@ function detectNotifs(prev, view) {
   }
 }
 
-/* ---------------- 实时连接 ---------------- */
+/* ---------------- 实时连接 + 热刷新 ---------------- */
+function startHotRefresh() {
+  if (state.hot || !state.gameId) return;
+  state.hot = startAutoRefresh(() => refreshView(true), { intervalMs: 1500 });
+}
+function stopHotRefresh() {
+  if (state.hot) { state.hot.stop(); state.hot = null; }
+}
 function startStream() {
+  startHotRefresh(); // 无论 SSE 是否可用，都定时自动刷新兜底
   if (state.stream || !state.gameId || !state.stKey) return;
   state.stream = connectStream(
     `/api/games/${state.gameId}/stream?role=st&key=${encodeURIComponent(state.stKey)}`,
-    view => { state.streamOn = true; setLive(true); applyView(view); },
-    ok => { state.streamOn = !!ok; setLive(!!ok); }
+    view => { state.streamOn = true; setLive(true); applyViewIfChanged(view); },
+    ok => {
+      state.streamOn = !!ok; setLive(!!ok);
+      if (ok && state.hot) state.hot.kick(); // 推送重连后立刻校准一次
+    }
   );
 }
 function closeStream() {
+  stopHotRefresh();
   if (state.stream) { state.stream.close(); state.stream = null; }
   state.streamOn = false; setLive(false);
 }
-async function refreshView() {
+async function refreshView(silent) {
   if (!state.gameId || !state.stKey) return;
   try {
     const j = await api(`/api/games/${state.gameId}/st?key=${encodeURIComponent(state.stKey)}`);
-    applyView(j.view);
-  } catch (e) { toast('房间连接失败：' + e.message); }
+    applyViewIfChanged(j.view);
+  } catch (e) {
+    if (e.code === 'ST_AUTH') { showLogin(e.message); return; }
+    if (!silent && Date.now() - state.lastRefreshToast > 6000) {
+      state.lastRefreshToast = Date.now();
+      toast('房间连接失败：' + e.message);
+    }
+  }
 }
 
 /* ---------------- 房间主界面（三键） ---------------- */
@@ -842,9 +868,5 @@ bindModal();
     await Promise.all([loadConfig(), loadScripts(), loadRoles()]);
     if (!(await ensureStAuth())) { showLogin(); return; }
     await bootMain();
-    state.pollTimer = setInterval(() => {
-      if (document.visibilityState === 'hidden' || !state.gameId) return;
-      if (!state.streamOn && (state.view || !$('screenWait').classList.contains('hidden') || !$('screenDesk').classList.contains('hidden'))) refreshView();
-    }, 4000);
   } catch (e) { toast('初始化失败：' + e.message); }
 })();
