@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node test_rules.js && node test_e2e.js && node test_expanded.js",
+    "test:ai": "node test_ai.js",
     "test:dual": "node test_dual.js"
   },
   "keywords": [

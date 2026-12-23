@@ -5,7 +5,8 @@ const state = {
   gameId: localStorage.getItem('ct_st_game') || '',
   stKey: localStorage.getItem('ct_st_key') || '',
   view: null, roles: [], pollTimer: null, seenDawn: '',
-  dmPlayer: localStorage.getItem('ct_st_dm') || '', dmSig: ''
+  dmPlayer: localStorage.getItem('ct_st_dm') || '', dmSig: '',
+  stream: null, streamOn: false, statusSig: '', liveOn: false
 };
 
 function difficultyDots(level) {
@@ -115,6 +116,8 @@ $('startBtn').onclick = async () => {
     });
     state.gameId = j.gameId; state.stKey = j.stKey;
     localStorage.setItem('ct_st_game', j.gameId); localStorage.setItem('ct_st_key', j.stKey);
+    if (state.stream) { state.stream.close(); state.stream = null; }
+    state.statusSig = ''; state.dmSig = ''; state.dmPlayer = '';
     enterDesk();
     toast('对局已创建，请把下方链接发给对应座位的玩家手机');
   } catch (e) { toast(e.message); }
@@ -124,6 +127,19 @@ $('backLobby').onclick = () => { $('desk').classList.add('hidden'); $('lobby').c
 function enterDesk() {
   $('lobby').classList.add('hidden'); $('desk').classList.remove('hidden');
   refreshView();
+  startStream();
+}
+function applyView(view) {
+  state.view = view;
+  renderDesk();
+}
+function startStream() {
+  if (state.stream || !state.gameId || !state.stKey) return;
+  state.stream = connectStream(
+    `/api/games/${state.gameId}/stream?role=st&key=${encodeURIComponent(state.stKey)}`,
+    view => { state.liveOn = true; applyView(view); },
+    ok => { state.streamOn = !!ok; $('liveBadge').textContent = ok ? '实时同步中' : '重连中…'; }
+  );
 }
 async function refreshView() {
   if (!state.gameId) return;
@@ -138,7 +154,7 @@ async function refreshView() {
 }
 function renderDesk() {
   const v = state.view; if (!v) return;
-  $('deskTitle').textContent = `${v.roomName} · ${v.script.name} · 圆桌座位按现实位置排序`;
+  $('deskTitle').textContent = `第 ${v.round || 1} 局 · ${v.roomName} · ${v.script.name} · 圆桌座位按现实位置排序`;
   $('phaseBadge').textContent = phaseLabel(v);
   $('misinfoBadge').textContent = `假信息账本 ${v.misinfoCount || 0} 条`;
   renderShareArea();
@@ -147,8 +163,51 @@ function renderDesk() {
   renderDM();
   renderApprovals();
   renderPublicLog();
+  renderStatusBoard();
   renderNightAndGrimoire();
   renderEvilMonitor();
+}
+// ---------------- 玩家状态栏 + 预计算派生字段 + 本场记录（实时） ----------------
+function renderStatusBoard() {
+  const v = state.view; if (!v) return;
+  const rows = (v.grimoire || []).slice().sort((a, b) => a.seat - b.seat);
+  const sig = JSON.stringify([
+    rows.map(p => [p.id, p.seat, p.alive, p.poisoned, p.drunk, p.protected, p.abilityUsed, p.ghostVote, p.masterId || '', p.roleName,
+      (p.statuses || []).map(s => s.type).join('+'), p.derived?.leftName, p.derived?.rightName, p.derived?.leftEvil, p.derived?.rightEvil,
+      p.derived?.neighborEvilCount, p.derived?.nearestEvil?.distance, p.derived?.nearestEvil?.name]),
+    v.derived?.version, v.derived?.at, v.record?.total, (v.record?.entries || []).slice(-14).map(e => e.seq).join(','),
+    v.record?.entries?.slice(-1)[0]?.text || ''
+  ]);
+  if (state.statusSig === sig) return;
+  state.statusSig = sig;
+  $('statusGrid').innerHTML = rows.map(p => {
+    const pills = [];
+    pills.push(p.alive ? '<span class="sb-pill ok">存活</span>' : '<span class="sb-pill dead">死亡</span>');
+    (p.statuses || []).forEach(s => pills.push(`<span class="sb-pill ${s.type === 'protected' ? 'good' : 'bad'}">${esc(s.label || s.type)}</span>`));
+    if (!p.alive) pills.push(`<span class="sb-pill">${p.ghostVote ? '幽灵票可用' : '幽灵票已用'}</span>`);
+    if (p.abilityUsed) pills.push('<span class="sb-pill">能力已用</span>');
+    if (p.masterId) pills.push('<span class="sb-pill">服从主人</span>');
+    const d = p.derived;
+    const derivedText = d
+      ? `邻座：左 ${esc(d.leftName || '-')}（${d.leftEvil ? '恶' : '善'}）· 右 ${esc(d.rightName || '-')}（${d.rightEvil ? '恶' : '善'}）｜邻座邪恶数 ${d.neighborEvilCount}｜距最近邪恶 ${d.nearestEvil ? d.nearestEvil.distance + ' 座（' + esc(d.nearestEvil.name) + '）' : '—'}`
+      : '派生字段计算中…';
+    return `<div class="sb-row ${p.alive ? '' : 'dead'}">
+      <div class="sb-seat">${p.seat}<small>号</small></div>
+      <div class="sb-main">
+        <div class="sb-name">${esc(p.name)} <span class="sb-role ${p.alignment === 'evil' ? 'ev' : 'gd'}">${esc(p.roleName)}</span>${p.displayedRoleName ? `<span class="sb-bluff">伪装：${esc(p.displayedRoleName)}</span>` : ''}</div>
+        <div class="sb-pills">${pills.join('')}</div>
+        <div class="sb-derived">${derivedText}</div>
+      </div>
+    </div>`;
+  }).join('');
+  const dv = v.derived;
+  $('derivedBox').innerHTML = dv
+    ? `<div class="hint" style="margin:6px 0 0">派生字段 v${dv.version} · 存活 ${dv.aliveCount}/${dv.total} · 邪恶存活 ${dv.aliveEvilCount}/${dv.evilCount}｜邪恶座次距离：${dv.evilPairs?.length ? dv.evilPairs.map(x => `${x.aSeat}号↔${x.bSeat}号 ${x.distance} 座${x.adjacent ? '（相邻）' : ''}`).join('；') : '场上不足两名邪恶'}</div>`
+    : '<span class="hint">尚未计算派生字段</span>';
+  const entries = (v.record?.entries || []).slice(-14).reverse();
+  $('recordBox').innerHTML = entries.length
+    ? entries.map(e => `<div class="rec-row ${e.secret ? 'secret' : ''}"><span class="rec-meta">${e.day}${e.phase === 'night' ? '夜' : '天'}${e.secret ? ' · 私密' : ''}</span> ${e.actorName ? `<b>${esc(e.actorName)}</b> ` : ''}${esc(e.text)}</div>`).join('')
+    : '<span class="hint">本局暂无记录</span>';
 }
 // ---------------- 玩家私信：与说书人实时对话 ----------------
 function renderDM() {
@@ -277,7 +336,11 @@ function openSeatModal(playerId) {
 }
 function renderActions() {
   const v = state.view; let html = '';
-  if (v.phase === 'night') {
+  if (v.phase === 'ended') {
+    html = `<span class="pill gold">${esc(v.winnerReason || '本局结束')}</span>`
+      + `<button class="btn btn-accent" id="stContinue">同一房间继续下一局 →</button>`
+      + `<span class="hint" style="margin:0">保留房间号、玩家、座次与手机加入链接；重新配角、清空上一局对话记录，直接进入新一局首夜。</span>`;
+  } else if (v.phase === 'night') {
     const done = v.night.stepIndex >= v.night.steps.length && !v.night.awaiting;
     html = `<button class="btn btn-accent" id="stNext" ${done ? 'disabled' : ''}>执行下一夜序步骤</button>`
       + `<button class="btn btn-primary" id="stFinish" ${done ? '' : 'disabled'}>进入黎明</button>`
@@ -310,23 +373,41 @@ function renderActions() {
   bind('stNext','night/advance'); bind('stFinish','night/finish'); bind('stSpeech','day/speech/start');
   bind('stNom','day/nomination/start'); bind('stSettle','day/vote/settle'); bind('stEndDay','day/end');
   bind('stFinishNom','day/nominations/finish');
+  if ($('stContinue')) $('stContinue').onclick = () => {
+    if (!confirm('开启下一局？将保留玩家、座次与手机链接，重新分配角色并清空上一局对话记录。')) return;
+    api(`/api/games/${state.gameId}/continue`, 'POST', { stKey: state.stKey })
+      .then(j => {
+        state.dmSig = ''; state.statusSig = '';
+        toast(`第 ${j.view.round} 局已开始，已重新分配角色`);
+        applyView(j.view);
+      })
+      .catch(e => toast(e.message));
+  };
   if ($('stSkipSpeech')) $('stSkipSpeech').onclick = () => api(`/api/games/${state.gameId}/day/speech/finish`, 'POST', { stKey: state.stKey })
     .then(refreshView).catch(e => toast(e.message));
 }
 function renderApprovals() {
   const list = (state.view.approvals || []).filter(a => a.status === 'pending');
   $('pendingCount').textContent = `待核对 ${list.length}`;
-  $('approvalList').innerHTML = list.length ? list.map(a => `
+  const box = $('approvalList');
+  const sig = list.map(a => [a.id, a.blocked ? 1 : 0, a.kind, a.question, a.draft].join('¦')).join('∥');
+  if (box.dataset.sig === sig) return; // 队列未变时不重绘，避免打断正在改写的草稿
+  // 保留说书人已经手动改写但尚未发送的草稿
+  const drafts = {};
+  box.querySelectorAll('.ap-draft').forEach(el => { drafts[el.dataset.aid] = el.value; });
+  box.dataset.sig = sig;
+  box.innerHTML = list.length ? list.map(a => `
     <div class="approval ${a.blocked?'blocked':''}" data-aid="${a.id}">
-      <div class="ap-head"><span>${a.seat}号 ${esc(a.playerName)} · ${a.kind==='ability'?'能力声明':'提问'} ${a.blocked?'· 已拦截':''}</span><span class="pill">${new Date(a.createdAt).toLocaleTimeString()}</span></div>
+      <div class="ap-head"><span>${a.seat}号 ${esc(a.playerName)} · ${a.kind==='ability'?'能力声明':'提问'} ${a.blocked?'· 已拦截':''}${a.route ? ` · <small>${esc(a.route)}</small>` : ''}</span><span class="pill">${new Date(a.createdAt).toLocaleTimeString()}</span></div>
       <div class="ap-q">玩家内容：${esc(a.question)}</div>
-      <label class="field-label">AI 草稿（可直接修改后发送）</label>
-      <textarea class="ap-draft" id="draft_${a.id}">${esc(a.draft)}</textarea>
+      <label class="field-label">AI / 引擎草稿（可直接修改后发送）</label>
+      <textarea class="ap-draft" data-aid="${a.id}" id="draft_${a.id}">${esc(drafts[a.id] !== undefined ? drafts[a.id] : a.draft)}</textarea>
       <div class="row"><button class="btn btn-accent btn-sm ap-send" data-aid="${a.id}">确认发送</button>
         <button class="btn btn-ghost btn-sm ap-reject" data-aid="${a.id}">驳回</button></div>
     </div>`).join('') : '<p class="hint">暂无待核对请求。玩家提问或使用能力时，AI 草稿会先出现在这里。</p>';
-  $('approvalList').querySelectorAll('.ap-send').forEach(el => el.onclick = () => decide(el.dataset.aid, 'approve'));
-  $('approvalList').querySelectorAll('.ap-reject').forEach(el => el.onclick = () => decide(el.dataset.aid, 'reject'));
+  box.querySelectorAll('.ap-draft').forEach(el => { el.oninput = () => { drafts[el.dataset.aid] = el.value; }; });
+  box.querySelectorAll('.ap-send').forEach(el => el.onclick = () => decide(el.dataset.aid, 'approve'));
+  box.querySelectorAll('.ap-reject').forEach(el => el.onclick = () => decide(el.dataset.aid, 'reject'));
 }
 function decide(aid, action) {
   const text = $('draft_' + aid)?.value;
@@ -339,11 +420,17 @@ function renderPublicLog() {
 }
 function renderNightAndGrimoire() {
   const v = state.view;
-  $('nightSteps').innerHTML = v.phase === 'night' ? (v.night.steps || []).map((s,i) => `<div class="st-step ${i<v.night.stepIndex?'done':i===v.night.stepIndex?'now':''}">${i<v.night.stepIndex?'✓':i===v.night.stepIndex?'▶':'·'} ${esc(s.label)}</div>`).join('') : '<span class="hint">白天阶段，夜晚顺序已隐藏</span>';
+  const stepsHtml = v.phase === 'night' ? (v.night.steps || []).map((s,i) => `<div class="st-step ${i<v.night.stepIndex?'done':i===v.night.stepIndex?'now':''}">${i<v.night.stepIndex?'✓':i===v.night.stepIndex?'▶':'·'} ${esc(s.label)}</div>`).join('') : '<span class="hint">白天阶段，夜晚顺序已隐藏</span>';
+  if ($('nightSteps').dataset.sig !== stepsHtml) { $('nightSteps').dataset.sig = stepsHtml; $('nightSteps').innerHTML = stepsHtml; }
   $('cardsBox').innerHTML = (v.storytellerCards || []).slice(-2).map(c => `<div class="hint" style="color:var(--gold)">裁定卡 · ${esc(c.step)}：${esc(c.guidance)}</div>`).join('');
-  $('grimoireBox').innerHTML = `<details><summary style="cursor:pointer;color:var(--gold);font-size:12px">展开魔典（真实角色与状态）</summary>
+  const gbox = $('grimoireBox');
+  const gsig = (v.grimoire || []).map(p => [p.seat, p.name, p.roleName, p.alive, p.poisoned, p.drunk, p.protected, p.abilityUsed, p.ghostVote, p.masterId || ''].join('/')).join('|');
+  if (gbox.dataset.sig === gsig) return;
+  const wasOpen = !!gbox.querySelector('details')?.open;
+  gbox.dataset.sig = gsig;
+  gbox.innerHTML = `<details ${wasOpen ? 'open' : ''}><summary style="cursor:pointer;color:var(--gold);font-size:12px">展开魔典（真实角色与状态）</summary>
     <table class="grimoire-table"><thead><tr><th>座</th><th>玩家</th><th>真实角色</th><th>状态</th><th>标记</th></tr></thead><tbody>
-    ${v.grimoire.map(p => `<tr><td>${p.seat}</td><td>${esc(p.name)}</td><td class="${p.alignment==='evil'?'ev':'gd'}">${esc(p.roleName)}</td><td>${p.alive?'存活':'死亡'}</td><td>${[p.poisoned?'毒':'',p.drunk?'醉':'',p.protected?'护':'',p.abilityUsed?'已用':''].filter(Boolean).join('/')}</td></tr>`).join('')}
+    ${v.grimoire.map(p => `<tr><td>${p.seat}</td><td>${esc(p.name)}</td><td class="${p.alignment==='evil'?'ev':'gd'}">${esc(p.roleName)}</td><td>${p.alive?'存活':'死亡'}</td><td>${[p.poisoned?'毒':'',p.drunk?'醉':'',p.protected?'护':'',p.abilityUsed?'已用':'',p.ghostVote?'':'幽灵票已用'].filter(Boolean).join('/')}</td></tr>`).join('')}
     </tbody></table></details>`;
 }
 function renderEvilMonitor() {
@@ -424,6 +511,9 @@ bindModal();
     $('lanInfo').textContent = `局域网：${shareBase()}`;
     selectScript(state.scripts.find(s => s.id === 'trouble_brewing')?.id || state.scripts[0]?.id);
     if (state.gameId && state.stKey) enterDesk();
-    state.pollTimer = setInterval(() => { if (!$('desk').classList.contains('hidden') && state.gameId) refreshView(); }, 1800);
+    // SSE 实时推送为主；轮询仅作兜底（例如 SSE 被代理/浏览器禁用时）
+    state.pollTimer = setInterval(() => {
+      if (!$('desk').classList.contains('hidden') && state.gameId && !state.streamOn && document.visibilityState !== 'hidden') refreshView();
+    }, 4000);
   } catch (e) { toast('初始化失败：' + e.message); }
 })();

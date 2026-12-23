@@ -213,6 +213,25 @@ app.post('/api/games/:id/ask', wrap((req, res) => {
   ok(res, { answer });
 }));
 
+// 角色技能查询：本地确定性结算（不经 AI）；返回给玩家时绝不带 truth/fake 等真值字段
+app.post('/api/games/:id/skill/query', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  const playerId = pid(g, req.body);
+  const r = E.deliverSkillInfo(g, playerId);
+  ok(res, {
+    result: { supported: !!r.supported, text: r.text, skill: r.skill || null, reason: r.reason || '', effectiveKnown: false },
+    view: E.getPlayerView(g, playerId)
+  });
+}));
+
+// 同房间继续下一局：保留房间号、说书人密钥、玩家令牌/座次/画像，清空对话记录并重新配角
+app.post('/api/games/:id/continue', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.body.stKey);
+  E.continueGame(g);
+  ok(res, { view: E.getStorytellerView(g) });
+}));
+
 app.post('/api/games/:id/evil-chat', wrap((req, res) => {
   const g = requireGame(req.params.id);
   const playerId = pid(g, req.body);
@@ -248,8 +267,8 @@ app.post('/api/games/:id/approvals/propose', wrap(async (req, res) => {
   const kind = req.body.kind === 'ability' ? 'ability' : 'ask';
   const question = String(req.body.question || '').trim().slice(0, 600);
   if (!question) throw new Error('内容不能为空');
-  const ai = await AI.answer({ gameId: g.id, playerId, isST: false, question, dryRun: true });
-  const item = E.proposeApproval(g, playerId, kind, question, ai.answer, { blocked: ai.blocked, reason: ai.reason });
+  const ai = await AI.answer({ gameId: g.id, playerId, isST: false, question });
+  const item = E.proposeApproval(g, playerId, kind, question, ai.answer, { blocked: ai.blocked, reason: ai.reason, route: ai.route });
   ok(res, { approval: item });
 }));
 
@@ -335,24 +354,90 @@ app.post('/api/games/:id/ai/ask', wrap(async (req, res) => {
   const isST = req.body.stKey && req.body.stKey === g.stKey;
   const playerId = isST ? null : pid(g, req.body);
   if (!isST && !g.players.some(p => p.id === playerId)) throw new Error('无效玩家身份');
-  // 真人说书人模式：AI 先出草稿，进入核对队列，不直接发给玩家
-  if (!isST && g.settings.reviewMode === 'human_review') {
-    const ai = await AI.answer({ gameId: g.id, playerId, isST: false, question: req.body.question, dryRun: true });
-    const item = E.proposeApproval(g, playerId, 'ask', String(req.body.question || '').trim(), ai.answer,
-      { blocked: ai.blocked, reason: ai.reason });
-    return ok(res, { blocked: ai.blocked, reason: ai.reason, approval: item, pending: true,
-      answer: '【AI 草稿已生成】等待真人说书人核对确认后发送。', memory: ai.memory, knowledgeHits: ai.knowledgeHits });
+  const question = String(req.body.question || '').trim();
+  if (!question) throw new Error('问题不能为空');
+  // AI 每次都从引擎读取「当前」座位号/角色/板子/状态/本场记录快照，并按意图路由
+  const r = await AI.answer({ gameId: g.id, playerId, isST, question });
+  if (isST) return ok(res, r);
+
+  // 1) 角色技能查询（本地确定性结算）：不走 AI、不需要说书人核对，直接送达本人
+  if (r.bypassApproval) {
+    E.deliverPlayerAnswer(g, playerId, question, r.answer, { route: r.route, source: r.source, msgKind: r.msgKind || 'info', skill: r.skill });
+    return ok(res, { ...r, pending: false, direct: true });
   }
-  const r = await AI.answer({ gameId: g.id, playerId, isST, question: req.body.question });
-  if (!isST) {
-    const log = g.messages.private[playerId] || [];
-    const last = [...log].reverse().find(m => m.kind === 'answer');
-    if (last) last.text = r.answer;
-    E.persist();
+  // 2) 真人说书人核对模式：确定性草稿进入待核对队列，由说书人确认后发送
+  if (g.settings.reviewMode === 'human_review') {
+    const item = E.proposeApproval(g, playerId, 'ask', question, r.answer, { blocked: r.blocked, reason: r.reason, route: r.route });
+    return ok(res, { ...r, pending: true, approval: item, answer: '【AI 草稿已生成】等待真人说书人核对确认后发送。' });
   }
-  ok(res, r);
+  // 3) 纯 AI 自动回答：把当前实时答案直接送达
+  E.deliverPlayerAnswer(g, playerId, question, r.answer, { route: r.route, source: r.source, msgKind: r.msgKind || 'answer', skill: r.skill });
+  return ok(res, { ...r, pending: false, direct: true });
 }));
 app.get('/api/ai/stats', wrap((req, res) => ok(res, { stats: AI.stats, llmEnabled: !!process.env.BOTC_LLM_API_KEY })));
+
+// ---------------- 实时推送（SSE）：状态签名变化即推送当前视图，前端仍有轮询兜底 ----------------
+const streamSubs = new Map(); // gameId -> Set<client>
+const streamSigs = new Map(); // gameId -> 上次状态签名
+function addSub(gid, client) {
+  if (!streamSubs.has(gid)) streamSubs.set(gid, new Set());
+  streamSubs.get(gid).add(client);
+}
+function removeSub(gid, client) {
+  const set = streamSubs.get(gid);
+  if (!set) return;
+  set.delete(client);
+  if (!set.size) { streamSubs.delete(gid); streamSigs.delete(gid); }
+}
+app.get('/api/games/:id/stream', (req, res) => {
+  const g = E.getGame(req.params.id);
+  if (!g) return res.status(404).json({ ok: false, error: '房间不存在' });
+  const role = req.query.role === 'st' ? 'st' : 'player';
+  if (role === 'st' && req.query.key !== g.stKey) return res.status(403).json({ ok: false, error: '说书人密钥错误' });
+  let playerId = null;
+  if (role === 'player') {
+    playerId = String(req.query.playerId || '');
+    if (!g.players.some(p => p.id === playerId)) return res.status(403).json({ ok: false, error: '无效玩家身份' });
+    if (req.query.token && g.playerTokens?.[playerId] !== req.query.token) return res.status(403).json({ ok: false, error: '玩家令牌无效' });
+  }
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  res.write('retry: 2000\n\n');
+  const client = { res, role, playerId };
+  addSub(g.id, client);
+  // 连接建立后立即推一次当前视图
+  try {
+    const view = role === 'st' ? E.getStorytellerView(g) : E.getPlayerView(g, playerId);
+    res.write(`event: update\ndata: ${JSON.stringify({ at: Date.now(), initial: true, view })}\n\n`);
+    streamSigs.set(g.id, E.stateSig(g));
+  } catch (e) { /* 忽略首帧失败，后续 push 会重试 */ }
+  req.on('close', () => removeSub(g.id, client));
+});
+const hbTimer = setInterval(() => {
+  for (const set of streamSubs.values()) for (const c of set) { try { c.res.write(': hb\n\n'); } catch (e) {} }
+}, 15000);
+if (hbTimer.unref) hbTimer.unref();
+const pushTimer = setInterval(() => {
+  for (const [gid, set] of streamSubs.entries()) {
+    const g = E.getGame(gid);
+    if (!g) continue;
+    let sig;
+    try { sig = E.stateSig(g); } catch (e) { continue; }
+    if (streamSigs.get(gid) === sig) continue;
+    streamSigs.set(gid, sig);
+    for (const c of set) {
+      try {
+        const view = c.role === 'st' ? E.getStorytellerView(g) : E.getPlayerView(g, c.playerId);
+        c.res.write(`event: update\ndata: ${JSON.stringify({ at: Date.now(), view })}\n\n`);
+      } catch (e) { /* 单用户推送失败不影响其他人 */ }
+    }
+  }
+}, 300);
+if (pushTimer.unref) pushTimer.unref();
 
 app.listen(PORT, HOST, () => {
   console.log(`Clocktower AI Storyteller running at http://127.0.0.1:${PORT}`);

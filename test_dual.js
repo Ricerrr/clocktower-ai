@@ -153,13 +153,15 @@ const ok = msg => console.log('  ✓ ' + msg);
     const ev2 = (await api(`/api/games/${gid}/player/${evil.id}?token=${encodeURIComponent(evilP.token)}`)).view;
     assert(ev2.evilChat?.some(m => m.playerId === otherEvil.id && m.text.includes('反过来')), '其他邪恶队友的消息应对全体邪恶可见');
   }
+  // 角色随机分配：必须显式挑选一名善良玩家来验证「善良不得进入密语室」
+  const goodP = sv.grimoire.find(x => x.alignment === 'good');
   let goodRejected = false;
-  try { await api(`/api/games/${gid}/evil-chat`, { ...P(p1.id), text: '好人试图偷听' }); } catch (e) { goodRejected = true; }
+  try { await api(`/api/games/${gid}/evil-chat`, { ...P(goodP.id), text: '好人试图偷听' }); } catch (e) { goodRejected = true; }
   assert(goodRejected, '善良阵营不得进入密语室');
   let emptyEvil = false;
   try { await api(`/api/games/${gid}/evil-chat`, { ...evilP, text: '   ' }); } catch (e) { emptyEvil = true; }
   assert(emptyEvil, '密语室空消息应被拒绝');
-  const goodView10 = (await api(`/api/games/${gid}/player/${p1.id}?token=${encodeURIComponent(p1.token)}`)).view;
+  const goodView10 = (await api(`/api/games/${gid}/player/${goodP.id}?token=${encodeURIComponent(P(goodP.id).token)}`)).view;
   assert(goodView10.evilChat === null, '善良玩家视图不得包含密语室');
   const stHidden = (await api(`/api/games/${gid}/st?key=${encodeURIComponent(stKey)}`)).view;
   assert(stHidden.evilChatVisible === null, '默认说书人看不到密语');

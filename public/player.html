@@ -34,6 +34,12 @@
     <section id="gameScreen" class="hidden">
       <!-- 我的角色：手机始终可见角色与能力 -->
       <div id="myRole" class="my-role"></div>
+      <div id="skillCard" class="card hidden" style="margin-top:10px">
+        <div class="card-head"><h2>角色技能 · 本地即时结算</h2><span class="pill gold">不经 AI · 只给你该知道的</span></div>
+        <div id="skillHint" class="hint"></div>
+        <button id="skillQueryBtn" class="btn btn-accent btn-sm">查看我当前能获得的信息</button>
+        <p class="hint">技能信息由规则引擎本地即时计算，并在「给出的那一刻」判定你是否中毒/醉酒；不会调用 AI，也不会透露其他玩家的秘密。</p>
+      </div>
       <div class="player-actions" style="margin:10px 0">
         <button id="sheetBtn" class="btn btn-accent btn-sm">查看本板全部角色能力</button>
         <button id="abilityApplyBtn" class="btn btn-ghost btn-sm">申请使用能力（说书人核对）</button>

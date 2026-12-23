@@ -82,3 +82,24 @@ function bindModal() {
   $('modalClose').onclick = closeModal;
   m.onclick = e => { if (e.target === m) closeModal(); };
 }
+
+// 实时推送（SSE）：服务端状态签名变化即推送当前视图；断线自动重连，页面另有轮询兜底
+function connectStream(path, onView, onStatus) {
+  if (typeof EventSource === 'undefined') return { close() {} };
+  let es = null, closed = false;
+  const open = () => {
+    if (closed) return;
+    try { es = new EventSource(path); } catch (e) { return; }
+    es.addEventListener('update', ev => {
+      try { const d = JSON.parse(ev.data); if (d && d.view) onView(d.view, d); } catch (e) {}
+    });
+    es.onopen = () => { if (onStatus) onStatus(true); };
+    es.onerror = () => {
+      if (onStatus) onStatus(false);
+      if (es) { try { es.close(); } catch (e) {} es = null; }
+      if (!closed) setTimeout(open, 2500);
+    };
+  };
+  open();
+  return { close() { closed = true; if (es) { try { es.close(); } catch (e) {} es = null; } } };
+}

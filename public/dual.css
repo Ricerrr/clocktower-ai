@@ -198,3 +198,32 @@ main{max-width:1500px;margin:0 auto;padding:16px 18px 60px}
   .dm-thread{min-width:112px;flex:none}
   .setup-players{grid-template-columns:1fr}
 }
+
+/* 玩家状态栏（实时） */
+.status-grid{display:flex;flex-direction:column;gap:6px}
+.sb-row{display:grid;grid-template-columns:44px 1fr;gap:8px;align-items:start;background:var(--surface2);border:1px solid var(--border);border-radius:9px;padding:7px 8px}
+.sb-row.dead{opacity:.62}
+.sb-seat{font-family:Georgia,"Songti SC",serif;font-size:18px;color:var(--gold);text-align:center;line-height:1.1}
+.sb-seat small{display:block;font-size:9px;color:var(--muted)}
+.sb-name{font-size:12px;font-weight:600}
+.sb-role{font-weight:400;margin-left:4px}
+.sb-role.ev{color:var(--evil)}.sb-role.gd{color:var(--good)}
+.sb-bluff{font-size:10px;color:var(--gold);margin-left:4px}
+.sb-pills{display:flex;flex-wrap:wrap;gap:3px;margin:4px 0}
+.sb-pill{font-size:10px;padding:1px 7px;border-radius:999px;border:1px solid var(--border);color:var(--muted);background:var(--surface);white-space:nowrap}
+.sb-pill.ok{border-color:var(--good);color:var(--good)}
+.sb-pill.dead{border-color:var(--evil);color:var(--evil)}
+.sb-pill.bad{border-color:var(--evil);color:var(--evil);background:rgba(224,98,112,.12)}
+.sb-pill.good{border-color:var(--gold);color:var(--gold);background:rgba(217,177,106,.12)}
+.sb-derived{font-size:10.5px;color:var(--muted);line-height:1.5}
+.derived-box{margin-top:4px}
+.record-box{max-height:190px;overflow:auto;display:flex;flex-direction:column;gap:3px;font-size:11px}
+.rec-row{padding:3px 6px;border-left:2px solid var(--border);background:var(--surface2);border-radius:4px;line-height:1.45}
+.rec-row.secret{border-left-color:var(--evil);color:var(--muted)}
+.rec-meta{color:var(--gold);font-size:10px;margin-right:4px}
+/* 玩家端状态栏与技能卡 */
+.status-pills{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.status-pill{font-size:10px;padding:1px 8px;border-radius:999px;border:1px solid var(--border);color:var(--muted);background:var(--surface2)}
+.status-pill.dead{border-color:var(--evil);color:var(--evil)}
+.status-pill.bad{border-color:var(--gold);color:var(--gold)}
+.bubble.skill{border-left-color:var(--good);background:rgba(90,163,232,.08)}

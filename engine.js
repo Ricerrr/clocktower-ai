@@ -276,6 +276,7 @@ function createGame({ scriptId, roomName, players, settings = {}, hostName = '�
     id, roomName: roomName || `${script.name} · ${n}人局`,
     scriptId: script.id, script,
     createdAt: Date.now(), hostName,
+    roundNo: 1,
     phase: 'night', day: 0,
     players: shuffle(roster.map((p, i) => ({
       id: p.id,
@@ -286,7 +287,9 @@ function createGame({ scriptId, roomName, players, settings = {}, hostName = '�
       displayedRoleId: null,
       alive: true, poisoned: false, drunk: false, protected: false,
       ghostVote: true, abilityUsed: false, masterId: null,
-      demonRedeemed: false
+      demonRedeemed: false,
+      statuses: [],
+      derived: null
     }))).map((p, i) => ({ ...p, seat: i + 1 })),
     assignmentReport: assign.report,
     night: { stepIndex: 0, steps: [], awaiting: null, events: [], killedTonight: [], executedToday: null },
@@ -302,17 +305,20 @@ function createGame({ scriptId, roomName, players, settings = {}, hostName = '�
     fortuneTellerRedHerring: null,
     misinfoLedger: {},
     storytellerCards: [],
+    record: { entries: [] },
     log: []
   };
   for (const p of g.players) g.playerTokens[p.id] = 'T' + rand(1e9).toString(36) + '_' + Date.now().toString(36).slice(-4);
-  // 酒鬼处理
+  // 酒鬼处理：假身份 + 状态栏中的「醉酒」状态
   if (assign.drunkBluff) {
     const drunk = g.players.find(p => p.roleId === 'drunk');
-    if (drunk) { drunk.drunk = true; drunk.displayedRoleId = assign.drunkBluff; }
+    if (drunk) { drunk.displayedRoleId = assign.drunkBluff; addStatus(g, drunk, 'drunk', { source: 'drunk', permanent: true, day: 0, phase: 'night' }); }
   }
   // 占卜师固定「被视为恶魔」的善良玩家
   const goodPlayers = g.players.filter(p => charOf(g, p).alignment === 'good');
   g.fortuneTellerRedHerring = goodPlayers.length ? pick(goodPlayers).id : null;
+  // 开局即预计算派生字段：邻座、邻座是否邪恶、邪恶之间距离等
+  recomputeDerived(g);
   // 首夜信息：每个玩家先拿到自己的角色卡说明
   for (const p of g.players) {
     const shown = p.drunk && p.displayedRoleId ? script.characters[p.displayedRoleId] : charOf(g, p);
@@ -320,6 +326,7 @@ function createGame({ scriptId, roomName, players, settings = {}, hostName = '�
     pushPrivate(g, p.id, `【你的角色】${shown.name} ${teamHint}\n${shown.ability}`, 'role');
   }
   pushPublic(g, `【${script.name} · ${n}人局】夜幕降临，请所有人闭眼。说书人开始依序主持首夜。`, 'system');
+  record(g, 'game_start', { text: `开局：${script.name}，${n}人，配角完成` });
   g.log.push({ at: Date.now(), text: `开局：${script.name}，${n}人，配角完成` });
   beginNight(g, true);
   games.set(id, g);
@@ -337,10 +344,13 @@ function beginNight(g, isFirst = false) {
   g.night.killedTonight = [];
   g.night.executedToday = g.dayState.executed;
   // 投毒者的毒持续「今晚与明天白天」，到下一个黄昏（入夜）才清除
-  for (const p of g.players) p.poisoned = false;
+  for (const p of g.players) removeStatus(g, p, 'poisoned');
+  // 夜晚开始前重新预计算派生字段（死亡导致邻座/距离变化）
+  recomputeDerived(g);
   g.dayState = { mode: 'free', speechOrder: [], speechIndex: -1, speechEndsAt: null, speeches: [],
     nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
     onBlock: null, tieFloor: null };
+  record(g, 'night_start', { text: `第 ${g.day} 夜开始` });
   broadcastStatus(g, `【第 ${g.day} 夜】所有人闭眼，夜晚顺序：${g.night.steps.map(s => s.label).join(' → ')}`, 'night');
 }
 
@@ -362,6 +372,406 @@ function registersAsDemon(g, p) {
 }
 function findRolePlayer(g, roleId, aliveOnly = true) {
   return g.players.find(p => p.roleId === roleId && (!aliveOnly || p.alive));
+}
+
+// ---------------- 状态栏：每个玩家 / 每个角色都有自己的实时状态 ----------------
+const STATUS_LABEL = { poisoned: '中毒', drunk: '醉酒', protected: '守护', mad: '疯狂', master: '服从主人' };
+function addStatus(g, p, type, meta = {}) {
+  if (!p) return;
+  if (!Array.isArray(p.statuses)) p.statuses = [];
+  const patch = { type, label: STATUS_LABEL[type] || type, since: Date.now(), day: g.day, phase: g.phase, ...meta };
+  const existing = p.statuses.find(s => s.type === type);
+  if (existing) Object.assign(existing, patch);
+  else p.statuses.push(patch);
+  syncFlagFor(p, type);
+}
+function removeStatus(g, p, type) {
+  if (!p) return;
+  if (!Array.isArray(p.statuses)) p.statuses = [];
+  p.statuses = p.statuses.filter(s => s.type !== type);
+  syncFlagFor(p, type);
+}
+// 只同步被改动的那一种状态对应的布尔标记，避免覆盖外部（测试/兼容代码）直接写入的其它标记
+function syncFlagFor(p, type) {
+  const flag = type === 'poisoned' ? 'poisoned' : type === 'drunk' ? 'drunk' : type === 'protected' ? 'protected' : null;
+  if (!flag) return;
+  p[flag] = (p.statuses || []).some(s => s.type === type);
+}
+// 布尔标记与状态栏双向同步：所有旧的 poisoned / drunk / protected 判断继续可用
+function syncStatusFlags(p) {
+  if (!Array.isArray(p.statuses)) p.statuses = [];
+  p.poisoned = p.statuses.some(s => s.type === 'poisoned');
+  p.drunk = p.statuses.some(s => s.type === 'drunk');
+  p.protected = p.statuses.some(s => s.type === 'protected');
+}
+// 状态判定：在「信息交付」的那一刻重新判定一次（中毒/醉酒 → 给假信息）
+function statusCheck(g, p) {
+  const types = new Set();
+  for (const s of (p.statuses || [])) if (s.type === 'poisoned' || s.type === 'drunk') types.add(s.type);
+  if (p.poisoned) types.add('poisoned');
+  if (p.drunk) types.add('drunk');
+  const reasons = [...types].map(t => STATUS_LABEL[t] || t);
+  return { incapacitated: reasons.length > 0, reasons, checkedAt: Date.now(), day: g.day, phase: g.phase };
+}
+function statusListOf(p) {
+  const list = (p.statuses || []).map(s => ({ type: s.type, label: s.label || STATUS_LABEL[s.type] || s.type, source: s.source || '', day: s.day ?? null, permanent: !!s.permanent }));
+  if (p.poisoned && !list.some(s => s.type === 'poisoned')) list.push({ type: 'poisoned', label: '中毒', source: '外部写入', day: null });
+  if (p.drunk && !list.some(s => s.type === 'drunk')) list.push({ type: 'drunk', label: '醉酒', source: '外部写入', day: null });
+  if (p.protected && !list.some(s => s.type === 'protected')) list.push({ type: 'protected', label: '守护', source: '外部写入', day: null });
+  return list;
+}
+
+// ---------------- 本场记录：一局游戏一份 append-only 事件台账 ----------------
+function ensureRecord(g) {
+  if (!g.record || !Array.isArray(g.record.entries)) g.record = { entries: [] };
+  return g.record;
+}
+function record(g, type, data = {}) {
+  const rec = ensureRecord(g);
+  const entry = {
+    seq: rec.entries.length + 1, at: Date.now(), day: g.day, phase: g.phase, type,
+    actorId: data.actorId || null, actorName: data.actorName || '', seat: data.seat ?? null,
+    targetId: data.targetId || null, targetName: data.targetName || '',
+    tag: data.tag || '', text: String(data.text || ''), secret: !!data.secret
+  };
+  rec.entries.push(entry);
+  if (rec.entries.length > 3000) rec.entries.splice(0, rec.entries.length - 3000);
+  return entry;
+}
+function recordBy(g, p, type, data = {}) {
+  return record(g, type, { actorId: p?.id || null, actorName: p?.name || '', seat: p?.seat ?? null, ...data });
+}
+function getRecord(g, { publicOnly = true, day = null, limit = 30, actorId = null, types = null, includeSecrets = false } = {}) {
+  const entries = ensureRecord(g).entries;
+  let out = entries.filter(e => (includeSecrets || !publicOnly || !e.secret)
+    && (day == null || e.day === day) && (!actorId || e.actorId === actorId) && (!types || types.includes(e.type)));
+  return limit && limit > 0 ? out.slice(-limit) : out;
+}
+
+// ---------------- 预计算派生字段：座次/角色变化时更新（仅说书人与引擎内部可见） ----------------
+function ringDistance(i, j, n) {
+  const d = Math.abs(i - j);
+  return Math.min(d, n - d);
+}
+// 在「开局 / 角色变化 / 人数变化 / 座次变化 / 生死变化」后调用，预存：
+// 左右邻座、邻座是否邪恶、存活邻座邪恶数、距最近邪恶的座位距离、邪恶阵营两两距离
+function recomputeDerived(g) {
+  const ring = g.players.slice().sort((a, b) => a.seat - b.seat);
+  const n = ring.length;
+  if (!n) return g.derived = { version: (g.derived?.version || 0) + 1, at: Date.now(), total: 0, aliveCount: 0, evilCount: 0, aliveEvilCount: 0, evilPairs: [] };
+  const aliveRing = ring.filter(p => p.alive);
+  const evilIdx = ring.map((p, i) => ({ p, i })).filter(x => charOf(g, x.p).alignment === 'evil');
+  const aliveEvilIdx = evilIdx.filter(x => x.p.alive);
+  const pairs = [];
+  for (let a = 0; a < evilIdx.length; a++) {
+    for (let b = a + 1; b < evilIdx.length; b++) {
+      const d = ringDistance(evilIdx[a].i, evilIdx[b].i, n);
+      pairs.push({
+        aId: evilIdx[a].p.id, aName: evilIdx[a].p.name, aSeat: evilIdx[a].p.seat,
+        bId: evilIdx[b].p.id, bName: evilIdx[b].p.name, bSeat: evilIdx[b].p.seat,
+        distance: d, adjacent: d === 1
+      });
+    }
+  }
+  const isEvil = x => !!x && charOf(g, x).alignment === 'evil';
+  const regEvil = x => !!x && registersAsEvil(g, x);
+  ring.forEach((p, i) => {
+    const left = n > 1 ? ring[(i - 1 + n) % n] : null;
+    const right = n > 1 ? ring[(i + 1) % n] : null;
+    const ai = aliveRing.findIndex(x => x.id === p.id);
+    const aliveLeft = ai >= 0 && aliveRing.length > 1 ? aliveRing[(ai - 1 + aliveRing.length) % aliveRing.length] : null;
+    const aliveRight = ai >= 0 && aliveRing.length > 1 ? aliveRing[(ai + 1) % aliveRing.length] : null;
+    let nearest = null, nearestAlive = null;
+    for (const e of evilIdx) {
+      if (e.p.id === p.id) continue;
+      const d = ringDistance(i, e.i, n);
+      if (!nearest || d < nearest.distance) nearest = { playerId: e.p.id, name: e.p.name, seat: e.p.seat, distance: d, alive: e.p.alive };
+    }
+    for (const e of aliveEvilIdx) {
+      if (e.p.id === p.id) continue;
+      const d = ringDistance(i, e.i, n);
+      if (!nearestAlive || d < nearestAlive.distance) nearestAlive = { playerId: e.p.id, name: e.p.name, seat: e.p.seat, distance: d };
+    }
+    const nbAll = [left, right].filter(Boolean);
+    const nbAlive = [...new Map([aliveLeft, aliveRight].filter(Boolean).map(x => [x.id, x])).values()];
+    p.derived = {
+      computedAt: Date.now(), seat: p.seat,
+      leftId: left?.id || null, leftName: left?.name || '', leftSeat: left?.seat ?? null, leftEvil: isEvil(left), leftAlive: !!left?.alive,
+      rightId: right?.id || null, rightName: right?.name || '', rightSeat: right?.seat ?? null, rightEvil: isEvil(right), rightAlive: !!right?.alive,
+      aliveLeftId: aliveLeft?.id || null, aliveLeftName: aliveLeft?.name || '',
+      aliveRightId: aliveRight?.id || null, aliveRightName: aliveRight?.name || '',
+      neighborEvilCount: nbAll.filter(isEvil).length,
+      neighborRegisteredEvilCount: nbAll.filter(regEvil).length,
+      aliveNeighborEvilCount: nbAlive.filter(isEvil).length,
+      aliveNeighborRegisteredEvilCount: nbAlive.filter(regEvil).length,
+      nearestEvil: nearest, nearestAliveEvil: nearestAlive,
+      evilCount: evilIdx.length, aliveEvilCount: aliveEvilIdx.length, aliveCount: aliveRing.length
+    };
+  });
+  g.derived = {
+    version: (g.derived?.version || 0) + 1, at: Date.now(), total: n,
+    aliveCount: aliveRing.length, evilCount: evilIdx.length, aliveEvilCount: aliveEvilIdx.length, evilPairs: pairs
+  };
+  return g.derived;
+}
+
+// ---------------- 角色技能：本地确定性结算（不经 AI，只给该角色应得的信息） ----------------
+const LOCAL_SKILLS = {
+  empath: { id: 'empath', label: '共情者', desc: '查看左右两侧存活玩家中的邪恶人数' },
+  chef: { id: 'chef', label: '厨师', desc: '查看相邻而坐的邪恶玩家对数' },
+  undertaker: { id: 'undertaker', label: '送葬者', desc: '查看今天白天被处决者的真实身份' },
+  spy: { id: 'spy', label: '间谍', desc: '查看全场魔典（间谍能力）' },
+  fortune_teller: { id: 'fortune_teller', label: '占卜师', desc: '查看你本夜占卜的结果' },
+  washerwoman: { id: 'washerwoman', label: '洗衣妇', desc: '查看你得知的镇民线索' },
+  librarian: { id: 'librarian', label: '图书管理员', desc: '查看你得知的外来者线索' },
+  investigator: { id: 'investigator', label: '调查员', desc: '查看你得知的爪牙线索' }
+};
+function localSkillOf(g, p) {
+  const shown = p.drunk && p.displayedRoleId ? g.script.characters[p.displayedRoleId] : charOf(g, p);
+  const s = shown && LOCAL_SKILLS[shown.id];
+  return s ? { id: s.id, label: s.label, desc: s.desc } : null;
+}
+function recordedInfoFor(g, actorId, tag) {
+  const all = ensureRecord(g).entries;
+  for (let i = all.length - 1; i >= 0; i--) {
+    const e = all[i];
+    if (e.type === 'info' && e.actorId === actorId && e.tag === tag) return e;
+  }
+  return null;
+}
+// 纯计算：返回该角色此刻应当获得的信息（交付瞬间做状态判定；中毒/醉酒给一致的假信息）
+function answerSkillQuery(g, playerId) {
+  const p = g.players.find(x => x.id === playerId);
+  if (!p) throw new Error('玩家不存在');
+  const shown = p.drunk && p.displayedRoleId ? g.script.characters[p.displayedRoleId] : charOf(g, p);
+  const skill = LOCAL_SKILLS[shown.id];
+  if (!p.alive) return { supported: false, reason: 'dead', skill: skill ? { id: skill.id, label: skill.label } : null, text: '你已死亡，立即失去能力，无法再获得技能信息。' };
+  if (!skill) return { supported: false, reason: 'no_skill', skill: null, text: `你的角色【${shown.name}】没有可本地即时结算的信息技能；需要时请使用「申请使用能力」交由说书人裁定。` };
+  const check = statusCheck(g, p); // ← 信息交付前重新判定状态
+  const effective = !check.incapacitated;
+  const roleId = shown.id;
+  const base = { supported: true, skill: { id: skill.id, label: skill.label }, effective, statusCheck: check };
+  if (roleId === 'empath') {
+    const nb = seatNeighbors(g, p);
+    const truth = nb.filter(x => registersAsEvil(g, x)).length;
+    const fake = misinfo(g, p, 'empath:' + g.day, [0, 1, 2].filter(x => x !== truth));
+    const v = effective ? truth : fake;
+    return { ...base, truth, fake, text: `【技能·共情者】你左右两侧的存活玩家中有 ${v} 名邪恶玩家。` };
+  }
+  if (roleId === 'chef') {
+    const order = g.players.slice().sort((a, b) => a.seat - b.seat);
+    let truth = 0;
+    for (let i = 0; i < order.length; i++) if (registersAsEvil(g, order[i]) && registersAsEvil(g, order[(i + 1) % order.length])) truth++;
+    const fake = misinfo(g, p, 'chef', [0, 1, 2, 3].filter(x => x !== truth));
+    const v = effective ? truth : fake;
+    return { ...base, truth, fake, text: `【技能·厨师】相邻而坐的邪恶玩家共有 ${v} 对。` };
+  }
+  if (roleId === 'spy') {
+    const sorted = g.players.slice().sort((a, b) => a.seat - b.seat);
+    let lines = sorted.map(x => `${x.seat}号 ${x.name}：${charOf(g, x).name}${x.alive ? '' : '（死亡）'}`);
+    let truth = lines.join('\n');
+    if (!effective) {
+      // 中毒/醉酒的间谍得到一份含错误的魔典（同一局内保持一致）
+      const goods = sorted.filter(x => charOf(g, x).alignment === 'good' && x.id !== p.id);
+      const pool = goods.length ? goods : sorted;
+      const tgtSeat = Number(misinfo(g, p, 'spy:fakeSeat', pool.map(x => x.seat)));
+      const tgt = sorted.find(x => x.seat === tgtSeat) || sorted[0];
+      const wrong = misinfo(g, p, 'spy:fakeRole', () => {
+        const opts = Object.values(g.script.characters).filter(c => c.alignment === 'good' && c.name !== charOf(g, tgt).name);
+        return opts.length ? pick(opts).name : '镇民';
+      });
+      lines = sorted.map(x => `${x.seat}号 ${x.name}：${x.id === tgt.id ? wrong : charOf(g, x).name}${x.alive ? '' : '（死亡）'}`);
+    }
+    return { ...base, truth, text: `【技能·间谍·全场魔典】\n${lines.join('\n')}` };
+  }
+  if (roleId === 'undertaker') {
+    const ex = g.dayState.executed || g.night.executedToday;
+    const truth = ex ? `今天白天被处决的 ${ex.name}(${ex.seat}号) 是【${charOf(g, ex).name}】。` : '今天白天无人被处决。';
+    const fake = '今天白天无人被处决。';
+    return { ...base, truth, fake, text: `【技能·送葬者】${effective ? truth : fake}` };
+  }
+  // 首夜信息类角色：重放已经交付过的私信（交付当时已按状态判定过）
+  const last = recordedInfoFor(g, p.id, roleId);
+  if (last) return { ...base, text: `【技能·${skill.label}】你获得的信息：${last.text.replace(/^【[^】]*】/, '')}` };
+  return { ...base, text: `【技能·${skill.label}】你还没有获得过该信息；通常在对应时机（首夜等）由说书人私信告知。` };
+}
+function deliverSkillInfo(g, playerId) {
+  const r = answerSkillQuery(g, playerId);
+  if (r.supported) {
+    const p = g.players.find(x => x.id === playerId);
+    pushPrivate(g, playerId, r.text, 'info', { from: 'storyteller', skill: true, skillId: r.skill.id, effective: r.effective });
+    record(g, 'info', { actorId: p.id, actorName: p.name, seat: p.seat, tag: r.skill.id, text: r.text, secret: true });
+    g.log.push({ at: Date.now(), text: `${p.name} 本地技能结算（${r.skill.label}）` });
+    saveGames();
+  }
+  return r;
+}
+
+// ---------------- 本场记录问答：确定性检索公开记录，不泄露秘密行动 ----------------
+function mentionPlayers(g, q) {
+  const out = [];
+  for (const m of String(q || '').matchAll(/(\d+)\s*号/g)) {
+    const p = g.players.find(x => x.seat === Number(m[1]));
+    if (p) out.push(p);
+  }
+  for (const p of g.players) if (p.name && q.includes(p.name)) out.push(p);
+  return [...new Map(out.map(p => [p.id, p])).values()];
+}
+function answerRecordQuery(g, playerId, q) {
+  const asker = g.players.find(x => x.id === playerId);
+  if (!asker) throw new Error('玩家不存在');
+  const entries = ensureRecord(g).entries.filter(e => !e.secret);
+  const today = entries.filter(e => e.day === g.day);
+  const line = e => `· 第${e.day}${e.phase === 'night' ? '夜' : '天'}${e.actorName ? ` ${e.actorName}` : ''}：${e.text}`;
+  const focus = mentionPlayers(g, q);
+  const asksSkill = /(用了|使用|发动|触发|放).{0,4}(技能|能力)|公开(使用|能力|宣布)/.test(q);
+  const asksWho = /(谁|哪位|哪个|哪些)/.test(q);
+  if (focus.length && asksSkill) {
+    const parts = focus.map(p => {
+      const used = today.filter(e => e.type === 'public_ability' && e.actorId === p.id);
+      return `${p.seat}号 ${p.name}：${used.length ? '今天公开使用过能力 —— ' + used.map(e => e.text).join('；') : '今天没有公开使用过能力'}`;
+    });
+    return `【本场记录】${parts.join('\n')}\n说明：夜间私密行动与未公开的能力不会出现在公开记录中，这里只记录公开部分。`;
+  }
+  if (asksSkill || (asksWho && /(技能|能力)/.test(q))) {
+    const used = today.filter(e => e.type === 'public_ability');
+    if (!used.length) return '【本场记录】今天还没有玩家公开使用过能力。夜间私密行动不会公开记录。';
+    return `【本场记录·今日公开使用能力】\n${used.map(line).join('\n')}`;
+  }
+  if (/(死|刀|杀|平安夜|黎明|昨晚|昨夜)/.test(q)) {
+    const deaths = entries.filter(e => e.type === 'death');
+    if (!deaths.length) return '【本场记录】目前还没有死亡记录。';
+    const lastDay = deaths[deaths.length - 1].day;
+    const list = deaths.filter(e => e.day === lastDay);
+    return `【本场记录·死亡】\n${list.map(line).join('\n')}\n角色不会公开；死亡玩家仍可发言并保留一次幽灵票。`;
+  }
+  if (/(提名|投票|票数|处决|待定|平票)/.test(q)) {
+    const list = today.filter(e => ['nomination', 'vote_result', 'execution'].includes(e.type));
+    const use = list.length ? list : entries.filter(e => ['nomination', 'vote_result', 'execution'].includes(e.type)).slice(-8);
+    if (!use.length) return '【本场记录】今天还没有提名或投票记录。';
+    return `【本场记录·提名投票】\n${use.map(line).join('\n')}`;
+  }
+  const recent = (today.length ? today : entries).slice(-8);
+  if (!recent.length) return '【本场记录】本局还没有公开事件记录。';
+  return `【本场记录·最近公开事件】\n${recent.map(line).join('\n')}`;
+}
+
+// ---------------- AI 上下文快照：每次调用都从当前对局实时生成 ----------------
+function getAiSnapshot(g, playerId, isST) {
+  const players = g.players.slice().sort((a, b) => a.seat - b.seat);
+  const base = {
+    gameId: g.id, roomName: g.roomName, round: g.roundNo || 1,
+    script: { id: g.script.id, name: g.script.name },
+    phase: g.phase, day: g.day,
+    aliveCount: players.filter(p => p.alive).length, total: players.length,
+    builtAt: Date.now()
+  };
+  if (isST) {
+    return {
+      ...base, view: 'storyteller',
+      night: { stepIndex: g.night.stepIndex, currentStep: g.night.steps[g.night.stepIndex]?.label || '',
+        steps: g.night.steps.map(s => s.label),
+        awaiting: g.night.awaiting ? { label: g.night.awaiting.label, playerId: g.night.awaiting.playerId, playerName: players.find(p => p.id === g.night.awaiting.playerId)?.name || '' } : null },
+      dayState: { mode: g.dayState.mode, onBlock: g.dayState.onBlock, tieFloor: g.dayState.tieFloor ?? null,
+        executed: g.dayState.executed ? g.dayState.executed.name : null,
+        nominations: g.dayState.nominations.map(n => ({ nominator: players.find(p => p.id === n.nominatorId)?.name, nominee: players.find(p => p.id === n.nomineeId)?.name, yea: n.yea, settled: n.settled, onBlock: !!n.onBlock })) },
+      grimoire: players.map(p => ({
+        seat: p.seat, name: p.name, role: charOf(g, p).name, roleId: p.roleId, type: charOf(g, p).type, alignment: charOf(g, p).alignment,
+        displayedRole: p.displayedRoleId ? (g.script.characters[p.displayedRoleId]?.name || '') : null,
+        alive: p.alive, abilityUsed: p.abilityUsed, ghostVote: p.ghostVote,
+        statuses: statusListOf(p), statusCheck: statusCheck(g, p),
+        derived: p.derived ? { left: p.derived.leftName, right: p.derived.rightName, neighborEvilCount: p.derived.neighborEvilCount, nearestEvil: p.derived.nearestEvil } : null
+      })),
+      derived: g.derived || null,
+      record: getRecord(g, { publicOnly: false, limit: 40, includeSecrets: true }).map(e => ({ seq: e.seq, day: e.day, phase: e.phase, type: e.type, actor: e.actorName, text: e.text, secret: e.secret })),
+      misinfoCount: Object.values(g.misinfoLedger || {}).reduce((a, b) => a + Object.keys(b).length, 0),
+      approvalsPending: (g.approvals || []).filter(a => a.status === 'pending').length
+    };
+  }
+  const p = players.find(x => x.id === playerId);
+  if (!p) throw new Error('玩家不存在');
+  const shown = p.drunk && p.displayedRoleId ? g.script.characters[p.displayedRoleId] : charOf(g, p);
+  const publicEntries = getRecord(g, { publicOnly: true, limit: 30 }).map(e => ({ day: e.day, phase: e.phase, type: e.type, actor: e.actorName, text: e.text }));
+  return {
+    ...base, view: 'player',
+    self: {
+      seat: p.seat, name: p.name, alive: p.alive, ghostVote: p.ghostVote,
+      role: { name: shown.name, type: shown.type, alignment: shown.alignment, ability: shown.ability },
+      status: { abilityUsed: p.abilityUsed, masterId: p.masterId, isEvil: charOf(g, p).alignment === 'evil' },
+      neighbors: p.derived ? { left: p.derived.leftName, right: p.derived.rightName, aliveLeft: p.derived.aliveLeftName, aliveRight: p.derived.aliveRightName } : null,
+      localSkill: localSkillOf(g, p)
+    },
+    seats: players.map(x => ({ seat: x.seat, name: x.name, alive: x.alive })),
+    publicState: {
+      onBlock: g.dayState.onBlock ? { nominee: players.find(x => x.id === g.dayState.onBlock.nomineeId)?.name || '', votes: g.dayState.onBlock.votes } : null,
+      tieFloor: g.dayState.tieFloor ?? null,
+      executed: g.dayState.executed ? { name: g.dayState.executed.name } : null,
+      currentNomination: g.dayState.currentNomination && !g.dayState.currentNomination.settled
+        ? { nominator: players.find(x => x.id === g.dayState.currentNomination.nominatorId)?.name || '',
+            nominee: players.find(x => x.id === g.dayState.currentNomination.nomineeId)?.name || '',
+            votedCount: Object.keys(g.dayState.currentNomination.votes).length } : null
+    },
+    publicRecord: publicEntries
+    // 安全边界：不包含其他玩家的角色/阵营、自己的中毒/醉酒状态、derived 中的邻座邪恶信息
+  };
+}
+
+// ---------------- 同房间继续下一局（玩家、座次、令牌、说书人密钥全部保留） ----------------
+function refreshPlayerStatuses(g) { for (const p of g.players) syncStatusFlags(p); }
+function resetRoundRuntime(g, label) {
+  g.phase = 'night'; g.winner = null; g.winnerReason = '';
+  g.approvals = []; g.approvedLog = [];
+  g.misinfoLedger = {};
+  g.storytellerCards = [];
+  g.log = [];
+  g.record = { entries: [] };
+  g.night = { stepIndex: 0, steps: [], awaiting: null, events: [], killedTonight: [], executedToday: null };
+  g.dayState = { mode: 'free', speechOrder: [], speechIndex: -1, speechEndsAt: null, speeches: [],
+    nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
+    onBlock: null, tieFloor: null };
+  g.messages = { public: [], evil: [], private: {} };
+  g.evilChatOpen = false;
+  g.settings.stCanViewEvilChat = false;
+  if (label) g.log.push({ at: Date.now(), text: label });
+}
+function dealRound(g, { firstRound = false } = {}) {
+  const script = g.script;
+  const roster = g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({ id: p.id, name: p.name, seat: p.seat, profile: p.profile }));
+  const assign = assignRoles(roster, script, { locked: g.settings?.locked, excluded: g.settings?.excluded });
+  g.assignmentReport = assign.report;
+  for (const p of g.players) {
+    p.roleId = assign.assignment[p.id];
+    p.displayedRoleId = null; p.alive = true; p.poisoned = false; p.drunk = false; p.protected = false;
+    p.ghostVote = true; p.abilityUsed = false; p.masterId = null; p.demonRedeemed = false;
+    p.promotedFrom = null; p.turnsDemon = false; p.statuses = [];
+  }
+  if (assign.drunkBluff) {
+    const drunk = g.players.find(p => p.roleId === 'drunk');
+    if (drunk) { drunk.displayedRoleId = assign.drunkBluff; addStatus(g, drunk, 'drunk', { source: 'drunk', permanent: true, day: 0, phase: 'night' }); }
+  }
+  const goodPlayers = g.players.filter(p => charOf(g, p).alignment === 'good');
+  g.fortuneTellerRedHerring = goodPlayers.length ? pick(goodPlayers).id : null;
+  recomputeDerived(g);
+  const roundLabel = g.roundNo > 1 ? `第 ${g.roundNo} 局 · ` : '';
+  for (const p of g.players) {
+    const shown = p.drunk && p.displayedRoleId ? script.characters[p.displayedRoleId] : charOf(g, p);
+    const teamHint = `（阵营：${shown.alignment === 'good' ? '善良' : '邪恶'}）`;
+    pushPrivate(g, p.id, `【${roundLabel}你的角色】${shown.name} ${teamHint}\n${shown.ability}`, 'role');
+  }
+  record(g, 'game_start', { text: `${roundLabel}开局：${script.name}，${g.players.length} 人，已重新配角` });
+  return assign;
+}
+function continueGame(g) {
+  if (g.phase !== 'ended' && !g.winner) throw new Error('当前对局尚未结束，不能直接开启下一局');
+  g.roundNo = (g.roundNo || 1) + 1;
+  g.createdAt = Date.now();
+  resetRoundRuntime(g, `第 ${g.roundNo} 局开始（同房间继续，玩家与座次保留）`);
+  // 保留：房间 id、stKey、playerTokens、玩家座位/姓名/画像
+  dealRound(g);
+  pushPublic(g, `【第 ${g.roundNo} 局开始】${g.script.name} · ${g.players.length} 人局。夜幕降临，请所有人闭眼。`, 'system');
+  beginNight(g, true);
+  saveGames();
+  return g;
 }
 
 // ---------------- 夜晚步骤执行 ----------------
@@ -456,6 +866,7 @@ function executeNightStep(g) {
       g.night.events.push('5-6人局：邪恶阵营不互认');
     }
     g.evilChatOpen = g.players.length >= 7;
+    record(g, 'night_action', { text: g.evilChatOpen ? '邪恶阵营互认（7人及以上）' : '5-6人局：邪恶阵营互不认', secret: true });
     g.night.stepIndex++;
     return { label: step.label, done: true };
   }
@@ -463,7 +874,9 @@ function executeNightStep(g) {
     const notInPlay = Object.entries(g.script.characters)
       .filter(([id, c]) => c.alignment === 'good' && !g.players.some(p => p.roleId === id))
       .map(([, c]) => c.name);
-    pushPrivate(g, actor.id, `【首夜·恶魔情报】不在场的善良角色：${shuffle(notInPlay).slice(0, 3).join('、')}`, 'night');
+    const infoText = `【首夜·恶魔情报】不在场的善良角色：${shuffle(notInPlay).slice(0, 3).join('、')}`;
+    pushPrivate(g, actor.id, infoText, 'night');
+    recordBy(g, actor, 'info', { tag: 'imp_info', text: infoText, secret: true });
     g.night.stepIndex++; return { label: step.label, done: true };
   }
   if (s === 'washerwoman') {
@@ -476,18 +889,25 @@ function executeNightStep(g) {
         return pick(wrong).name;
       });
       const lie = `【首夜·洗衣妇】${towns[0].name}(${towns[0].seat}号) 与 ${others[0].name}(${others[0].seat}号) 中，有一位是【${lieRole}】。`;
-      pushPrivate(g, actor.id, isIncapacitated(actor) ? lie : truth, 'night');
+      const st = statusCheck(g, actor); // 交付瞬间状态判定
+      const msg = st.incapacitated ? lie : truth;
+      pushPrivate(g, actor.id, msg, 'night');
+      recordBy(g, actor, 'info', { tag: 'washerwoman', text: msg, secret: true });
     }
     g.night.stepIndex++; return { label: step.label, done: true };
   }
   if (s === 'librarian') {
     const outs = shuffle(g.players.filter(p => charOf(g, p).type === 'outsider'));
     const others = shuffle(g.players.filter(p => p.id !== outs[0]?.id));
-    if (!outs[0]) pushPrivate(g, actor.id, '【首夜·图书管理员】本局没有外来者。', 'night');
+    const st = statusCheck(g, actor);
+    let msg;
+    if (!outs[0]) msg = '【首夜·图书管理员】本局没有外来者。';
     else {
       const text = `【首夜·图书管理员】${outs[0].name}(${outs[0].seat}号) 与 ${others[0].name}(${others[0].seat}号) 中，有一位是外来者【${charOf(g, outs[0]).name}】。`;
-      pushPrivate(g, actor.id, isIncapacitated(actor) ? '【首夜·图书管理员】本局没有外来者。' : text, 'night');
+      msg = st.incapacitated ? '【首夜·图书管理员】本局没有外来者。' : text;
     }
+    pushPrivate(g, actor.id, msg, 'night');
+    recordBy(g, actor, 'info', { tag: 'librarian', text: msg, secret: true });
     g.night.stepIndex++; return { label: step.label, done: true };
   }
   if (s === 'investigator') {
@@ -495,7 +915,10 @@ function executeNightStep(g) {
     const others = shuffle(g.players.filter(p => p.id !== mins[0]?.id));
     if (mins[0] && others[0]) {
       const text = `【首夜·调查员】${mins[0].name}(${mins[0].seat}号) 与 ${others[0].name}(${others[0].seat}号) 中，有一位是爪牙【${charOf(g, mins[0]).name}】。`;
-      pushPrivate(g, actor.id, isIncapacitated(actor) ? '【首夜·调查员】本局没有爪牙。' : text, 'night');
+      const st = statusCheck(g, actor);
+      const msg = st.incapacitated ? '【首夜·调查员】本局没有爪牙。' : text;
+      pushPrivate(g, actor.id, msg, 'night');
+      recordBy(g, actor, 'info', { tag: 'investigator', text: msg, secret: true });
     }
     g.night.stepIndex++; return { label: step.label, done: true };
   }
@@ -504,25 +927,36 @@ function executeNightStep(g) {
     let pairs = 0;
     for (let i = 0; i < order.length; i++) if (registersAsEvil(g, order[i]) && registersAsEvil(g, order[(i + 1) % order.length])) pairs++;
     const fakePairs = misinfo(g, actor, 'chef', [0,1,2,3].filter(x => x !== pairs));
-    pushPrivate(g, actor.id, `【首夜·厨师】相邻而坐的邪恶玩家共有 ${isIncapacitated(actor) ? fakePairs : pairs} 对。`, 'night');
+    const st = statusCheck(g, actor);
+    const msg = `【首夜·厨师】相邻而坐的邪恶玩家共有 ${st.incapacitated ? fakePairs : pairs} 对。`;
+    pushPrivate(g, actor.id, msg, 'night');
+    recordBy(g, actor, 'info', { tag: 'chef', text: msg, secret: true });
     g.night.stepIndex++; return { label: step.label, done: true };
   }
   if (s === 'empath') {
     const nb = seatNeighbors(g, actor);
     const count = nb.filter(p => registersAsEvil(g, p)).length;
     const fakeCount = misinfo(g, actor, 'empath:' + g.day, [0,1,2].filter(x => x !== count));
-    pushPrivate(g, actor.id, `【第${g.day}夜·共情者】你左右两侧存活玩家中有 ${isIncapacitated(actor) ? fakeCount : count} 名邪恶玩家。`, 'night');
+    const st = statusCheck(g, actor);
+    const msg = `【第${g.day}夜·共情者】你左右两侧存活玩家中有 ${st.incapacitated ? fakeCount : count} 名邪恶玩家。`;
+    pushPrivate(g, actor.id, msg, 'night');
+    recordBy(g, actor, 'info', { tag: 'empath', text: msg, secret: true });
     g.night.stepIndex++; return { label: step.label, done: true };
   }
   if (s === 'undertaker') {
     const ex = g.night.executedToday;
     const text = ex ? `【第${g.day}夜·送葬者】今天白天被处决的 ${ex.name} 是【${charOf(g, ex).name}】。` : `【第${g.day}夜·送葬者】今天白天无人被处决。`;
-    pushPrivate(g, actor.id, isIncapacitated(actor) ? `【第${g.day}夜·送葬者】今天白天无人被处决。` : text, 'night');
+    const st = statusCheck(g, actor);
+    const msg = st.incapacitated ? `【第${g.day}夜·送葬者】今天白天无人被处决。` : text;
+    pushPrivate(g, actor.id, msg, 'night');
+    recordBy(g, actor, 'info', { tag: 'undertaker', text: msg, secret: true });
     g.night.stepIndex++; return { label: step.label, done: true };
   }
   if (s === 'spy') {
     const roster = g.players.slice().sort((a, b) => a.seat - b.seat).map(p => `${p.seat}号 ${p.name}：${charOf(g, p).name}${p.alive ? '' : '（死亡）'}`).join('\n');
-    pushPrivate(g, actor.id, `【第${g.day}夜·间谍·全场魔典】\n${roster}\n\n今夜已发生：${g.night.events.join('；') || '无'}`, 'night');
+    const msg = `【第${g.day}夜·间谍·全场魔典】\n${roster}\n\n今夜已发生：${g.night.events.join('；') || '无'}`;
+    pushPrivate(g, actor.id, msg, 'night');
+    recordBy(g, actor, 'info', { tag: 'spy', text: msg, secret: true });
     g.night.stepIndex++; return { label: step.label, done: true };
   }
   if (s === 'scarlet_woman') {
@@ -572,25 +1006,36 @@ function submitNightAction(g, playerId, targetIds) {
     throw new Error('该能力不能选择自己');
   if (a.step === 'fortune_teller' && targets[0].id === targets[1].id)
     throw new Error('占卜师需选择两名不同的玩家');
-  const incap = isIncapacitated(actor);
+  const st = statusCheck(g, actor); // 行动结算瞬间的状态判定
+  const incap = st.incapacitated;
   if (a.step === 'poison') {
-    if (!incap) targets[0].poisoned = true;
-    g.night.events.push(incap ? `投毒者选择了 ${targets[0].name}（能力未生效）` : `投毒者毒了 ${targets[0].name}`);
+    if (!incap) addStatus(g, targets[0], 'poisoned', { source: 'poisoner', sourceId: actor.id, expires: 'nextDusk' });
+    const evt = incap ? `投毒者选择了 ${targets[0].name}（能力未生效）` : `投毒者毒了 ${targets[0].name}`;
+    g.night.events.push(evt);
+    recordBy(g, actor, 'night_action', { targetId: targets[0].id, targetName: targets[0].name, text: evt, secret: true });
     pushPrivate(g, actor.id, `【投毒者】你已对 ${targets[0].name}(${targets[0].seat}号) 下毒。`, 'night');
   } else if (a.step === 'fortune_teller') {
     const yes = targets.some(t => registersAsDemon(g, t)) || targets.some(t => t.id === g.fortuneTellerRedHerring);
-    pushPrivate(g, actor.id, `【第${g.day}夜·占卜师】你选择了 ${targets.map(t => t.name + '(' + t.seat + '号)').join(' 与 ')}，结果是：${incap ? (yes ? '否' : '是') : (yes ? '是' : '否')}。`, 'night');
+    const msg = `【第${g.day}夜·占卜师】你选择了 ${targets.map(t => t.name + '(' + t.seat + '号)').join(' 与 ')}，结果是：${incap ? (yes ? '否' : '是') : (yes ? '是' : '否')}。`;
+    pushPrivate(g, actor.id, msg, 'night');
+    recordBy(g, actor, 'info', { tag: 'fortune_teller', text: msg, secret: true, targetId: targets[0].id });
     g.night.events.push(`占卜师查验了 ${targets.map(t => t.name).join('、')}`);
   } else if (a.step === 'monk') {
-    if (!incap) targets[0].protected = true;
-    g.night.events.push(incap ? `僧侣选择了 ${targets[0].name}（能力未生效）` : `僧侣守护了 ${targets[0].name}`);
+    if (!incap) addStatus(g, targets[0], 'protected', { source: 'monk', sourceId: actor.id, expires: 'dawn' });
+    const evt = incap ? `僧侣选择了 ${targets[0].name}（能力未生效）` : `僧侣守护了 ${targets[0].name}`;
+    g.night.events.push(evt);
+    recordBy(g, actor, 'night_action', { targetId: targets[0].id, targetName: targets[0].name, text: evt, secret: true });
     pushPrivate(g, actor.id, `【僧侣】今夜你守护了 ${targets[0].name}(${targets[0].seat}号)。`, 'night');
   } else if (a.step === 'imp_kill' || a.step === 'scarlet_woman_kill') {
     resolveDemonKill(g, actor, targets[0]);
   } else if (a.step === 'ravenkeeper') {
-    pushPrivate(g, actor.id, `【渡鸦看守者】${targets[0].name}(${targets[0].seat}号) 的真实身份是【${charOf(g, targets[0]).name}】。`, 'night');
+    const msg = `【渡鸦看守者】${targets[0].name}(${targets[0].seat}号) 的真实身份是【${charOf(g, targets[0]).name}】。`;
+    pushPrivate(g, actor.id, msg, 'night');
+    recordBy(g, actor, 'info', { tag: 'ravenkeeper', text: msg, secret: true });
   } else if (a.step === 'butler') {
     actor.masterId = targets[0].id;
+    addStatus(g, actor, 'master', { source: 'butler', masterId: targets[0].id });
+    recordBy(g, actor, 'night_action', { targetId: targets[0].id, targetName: targets[0].name, text: `管家选择 ${targets[0].name} 为主人`, secret: true });
     pushPrivate(g, actor.id, `【管家】你的主人是 ${targets[0].name}(${targets[0].seat}号)。`, 'night');
   }
   g.night.awaiting = null;
@@ -604,12 +1049,16 @@ function resolveDemonKill(g, demon, target) {
   if (isIncapacitated(demon)) {
     // 恶魔中毒/醉酒：今晚的击杀不生效，但对外不解释原因
     g.night.events.push(`${demon.name} 的攻击未造成死亡`);
+    recordBy(g, demon, 'night_action', { targetId: target.id, targetName: target.name, text: `${demon.name} 攻击 ${target.name}，未造成死亡`, secret: true });
     return;
   }
+  let killText = '';
   if (target.protected) {
     g.night.events.push(`${demon.name} 攻击 ${target.name}，但被僧侣守护`);
+    killText = `${demon.name} 攻击 ${target.name}，但被僧侣守护，无人死亡`;
   } else if (target.roleId === 'soldier' && !isIncapacitated(target)) {
     g.night.events.push(`${demon.name} 攻击 ${target.name}，但士兵免疫`);
+    killText = `${demon.name} 攻击 ${target.name}，士兵免疫，无人死亡`;
   } else if (target.roleId === 'mayor' && !isIncapacitated(target)) {
     // 镇长：夜晚将死时可改由另一名玩家代死（说书人可选择不触发；此处采用「有替代者则转移」策略）
     const alt = g.players.filter(p => p.alive && p.id !== target.id && p.id !== demon.id);
@@ -617,14 +1066,18 @@ function resolveDemonKill(g, demon, target) {
       const sub = pick(alt);
       sub.alive = false; killed = sub;
       g.night.events.push(`${demon.name} 攻击镇长，${sub.name} 替镇长死去`);
+      killText = `${demon.name} 攻击镇长，${sub.name} 替镇长死去`;
     } else {
       target.alive = false; killed = target;
       g.night.events.push(`${demon.name} 杀死了 ${target.name}`);
+      killText = `${demon.name} 杀死了 ${target.name}`;
     }
   } else {
     target.alive = false; killed = target;
     g.night.events.push(`${demon.name} 杀死了 ${target.name}`);
+    killText = `${demon.name} 杀死了 ${target.name}`;
   }
+  recordBy(g, demon, 'night_action', { targetId: target.id, targetName: target.name, text: killText, secret: true });
   if (killed) g.night.killedTonight.push(killed.id);
   // 小恶魔自杀 → 5 人及以上时优先由健康的猩红女巫继任，否则任一健康爪牙继任
   if (demon.roleId === 'imp' && target.id === demon.id && killed) {
@@ -637,6 +1090,8 @@ function resolveDemonKill(g, demon, target) {
       pushPrivate(g, minion.id, '【小恶魔继任】原小恶魔自杀，你成为新的小恶魔！', 'night');
       pushPrivate(g, minion.id, `【你的角色】小恶魔（邪恶阵营）\n${g.script.characters.imp.ability}`, 'role');
       broadcastStatus(g, '【说书人】镇上传来一声惊呼，邪恶的力量转移了……', 'system');
+      recordBy(g, minion, 'role_change', { text: `${minion.name}（${minion.seat}号）继任成为新的小恶魔`, secret: true });
+      recomputeDerived(g);
     }
   }
 }
@@ -654,13 +1109,15 @@ function finishNight(g) {
   broadcastStatus(g, summary, 'dawn');
   // 只在黎明清除僧侣守护；中毒持续到下一个黄昏（入夜）才失效
   for (const p of g.players) {
-    p.protected = false;
+    removeStatus(g, p, 'protected');
     if (p.roleId === 'gossip') p.abilityUsed = false;
   }
   g.phase = 'day';
   g.dayState = { mode: 'free', speechOrder: g.players.filter(p => p.alive).sort((a, b) => a.seat - b.seat).map(p => p.id),
     speechIndex: -1, speechEndsAt: null, speeches: [], nominations: [], currentNomination: null,
     executed: null, usedSlayer: false, publicActions: [], onBlock: null, tieFloor: null };
+  record(g, 'death', { text: dead.length ? `昨夜死亡：${dead.map(p => p.name + '(' + p.seat + '号)').join('、')}` : '平安夜，无人死亡', secret: false });
+  recomputeDerived(g);
   g.log.push({ at: Date.now(), text: summary });
   tryScarletWoman(g);
   checkWin(g);
@@ -727,6 +1184,9 @@ function nominate(g, nominatorId, nomineeId, reason = '') {
     g.dayState.executed = nom;
     g.dayState.publicActions.push({ type: 'virgin', actorId: target.id, targetId: nom.id });
     g.night.executedToday = nom;
+    recordBy(g, target, 'public_ability', { targetId: nom.id, targetName: nom.name, text: `${target.name}(${target.seat}号) 亮出贞洁者，提名者 ${nom.name}(${nom.seat}号) 立即被处决`, secret: false });
+    recordBy(g, nom, 'execution', { text: `${nom.name}(${nom.seat}号) 因提名贞洁者被立即处决`, secret: false });
+    recomputeDerived(g);
     checkWin(g);
     if (!g.winner) beginNight(g, false);
     return { virgin: true, executed: nom.name };
@@ -735,6 +1195,8 @@ function nominate(g, nominatorId, nomineeId, reason = '') {
   const obj = { nominatorId, nomineeId, reason, votes: { [nominatorId]: true }, settled: false };
   g.dayState.nominations.push(obj);
   g.dayState.currentNomination = obj;
+  record(g, 'nomination', { actorId: nom.id, actorName: nom.name, seat: nom.seat, targetId: target.id, targetName: target.name,
+    text: `${nom.name}(${nom.seat}号) 提名 ${target.name}(${target.seat}号)${reason ? '：' + reason : ''}`, secret: false });
   pushPublic(g, `【提名】${nom.name}(${nom.seat}号) 提名 ${target.name}(${target.seat}号)${reason ? '：' + reason : ''}。提名者默认赞成；请被提名人辩护，随后开始投票。`, 'nomination');
   return { nomination: obj };
 }
@@ -805,6 +1267,8 @@ function settleVote(g) {
     }
   }
   n.onBlock = !!n.onBlock;
+  record(g, 'vote_result', { actorId: n.nominatorId, targetId: n.nomineeId, targetName: target.name,
+    text: `关于 ${target.name}(${target.seat}号)：${yea} 票赞成 / 门槛 ${threshold} → ${verdict}`, secret: false });
   pushPublic(g, `【投票结果】关于 ${target.name}：${yea} 票赞成 / ${alive} 人存活，门槛 ${threshold} 票 → ${verdict}`, 'vote');
   return n;
 }
@@ -821,6 +1285,8 @@ function tryScarletWoman(g) {
   pushPrivate(g, sw.id, '【猩红女巫】恶魔已死，你成为新的恶魔（小恶魔）！', 'night');
   pushPrivate(g, sw.id, `【你的角色】小恶魔（邪恶阵营）\n${impEntry[1].ability}`, 'role');
   broadcastStatus(g, '【说书人】镇上的邪恶仍在延续……', 'system');
+  recordBy(g, sw, 'role_change', { text: `${sw.name}(${sw.seat}号) 继任成为新的恶魔`, secret: true });
+  recomputeDerived(g); // 角色变化 → 更新派生字段（邻座邪恶、邪恶距离）
   g.log.push({ at: Date.now(), text: '说书人：猩红女巫继任成为新的恶魔' });
   return true;
 }
@@ -841,13 +1307,17 @@ function executeNominee(g, nomineeId) {
     target.alive = false;
     diedNow = true;
     pushPublic(g, `【处决】${target.name}(${target.seat}号) 被处决死亡。角色不公开，仍可发言并保留一次幽灵票。`, 'execution');
+    record(g, 'execution', { targetId: target.id, targetName: target.name, text: `处决 ${target.name}(${target.seat}号)，已死亡（角色不公开）`, secret: false });
     // 圣徒被处决（且能力生效）→ 邪恶立刻获胜
     if (target.roleId === 'saint' && !isIncapacitated(target)) {
+      recomputeDerived(g);
       return { executed: target.name, winner: finishGame(g, 'evil', '圣徒被处决，邪恶阵营获胜'), phase: g.phase };
     }
   } else {
     pushPublic(g, `【处决】${target.name}(${target.seat}号) 早已死亡，本次处决不再产生新的死亡。`, 'execution');
+    record(g, 'execution', { targetId: target.id, targetName: target.name, text: `处决 ${target.name}(${target.seat}号)（已死亡，不再产生新的死亡）`, secret: false });
   }
+  recomputeDerived(g);
   // 若处决的是恶魔，先看猩红女巫是否继任，再判定胜负
   if (diedNow) tryScarletWoman(g);
   checkWin(g);
@@ -865,6 +1335,7 @@ function finishNominations(g) {
   if (cn && !cn.settled) throw new Error('当前提名的投票尚未结算');
   const block = g.dayState.onBlock;
   if (block) return executeNominee(g, block.nomineeId);
+  record(g, 'nomination_end', { text: '提名结束：今日无人进入待定区，无人被处决', secret: false });
   pushPublic(g, '【提名结束】今日无人进入待定区（均未过半或最高票平票），无人被处决，白天结束进入夜晚。', 'system');
   endDay(g);
   return { executed: null, winner: g.winner, phase: g.phase };
@@ -908,6 +1379,9 @@ function usePublicAbility(g, playerId, targetId, declaration = '', options = {})
     } else pushPublic(g, `【公开能力·猎手】${p.name}(${p.seat}号) 公开宣布使用猎手能力，选择了 ${t.name}(${t.seat}号)……无事发生。`, 'public');
     if (declaration) speak(g, playerId, declaration);
     g.dayState.publicActions.push({ type:'slayer', actorId:p.id, targetId:t.id, hit:isDemon });
+    recordBy(g, p, 'public_ability', { targetId: t.id, targetName: t.name,
+      text: `公开使用【猎手】选择 ${t.name}(${t.seat}号)${isDemon ? '，命中恶魔并击杀' : '，无事发生'}`, secret: false });
+    recomputeDerived(g);
     checkWin(g);
     return { hit:isDemon, text: isDemon ? '命中恶魔！' : '无事发生' };
   }
@@ -917,6 +1391,7 @@ function usePublicAbility(g, playerId, targetId, declaration = '', options = {})
     speak(g, playerId, `【造谣者声明】${claim}`);
     pushPublic(g, `【公开能力·造谣者】${p.name}(${p.seat}号) 公开声明：「${claim}」。声明真伪由说书人裁定；若正确且能力生效，今晚将有一名玩家死亡。`, 'public');
     g.dayState.publicActions.push({ type:'gossip', actorId:p.id, declaration:claim, incap });
+    recordBy(g, p, 'public_ability', { text: `公开使用【造谣者】声明：「${claim}」`, secret: false });
     return { text:'声明已公开，请说书人裁定真伪' };
   }
   if (action === 'juggler') {
@@ -926,12 +1401,14 @@ function usePublicAbility(g, playerId, targetId, declaration = '', options = {})
     speak(g, playerId, `【公开能力·杂耍艺人猜测】${claim}`);
     pushPublic(g, `【公开能力·杂耍艺人】${p.name}(${p.seat}号) 公开猜测：「${claim}」。说书人将在今晚告知猜对数量。`, 'public');
     g.dayState.publicActions.push({ type:'juggler', actorId:p.id, declaration:claim, incap });
+    recordBy(g, p, 'public_ability', { text: `公开使用【杂耍艺人】猜测：「${claim}」`, secret: false });
     return { text:'猜测已公开，今晚将告知猜对数量' };
   }
   const label = shown.name;
   speak(g, playerId, `【公开能力·${label}】${declaration || '我公开使用能力'}`);
   pushPublic(g, `【公开能力·${label}】${p.name}(${p.seat}号) 公开宣布使用能力：${declaration || '请见公开频道'}`, 'public');
   g.dayState.publicActions.push({ type: action, actorId: p.id, declaration, incap });
+  recordBy(g, p, 'public_ability', { text: `公开使用【${label}】：${declaration || '公开宣布使用能力'}`, secret: false });
   return { text:'已公开宣布' };
 }
 
@@ -942,6 +1419,7 @@ function finishGame(g, winner, reason) {
   g.winnerReason = reason;
   g.phase = 'ended';
   pushPublic(g, `【对局结束】${winner === 'good' ? '善良阵营胜利' : '邪恶阵营胜利'} —— ${reason}。`, 'end');
+  record(g, 'game_end', { text: `${winner === 'good' ? '善良' : '邪恶'}阵营胜利：${reason}`, secret: false });
   g.log.push({ at: Date.now(), text: `结束：${reason}` });
   saveGames();
   return g.winner;
@@ -1020,7 +1498,7 @@ function getPlayerView(g, playerId) {
   const shown = p.drunk && p.displayedRoleId ? g.script.characters[p.displayedRoleId] : charOf(g, p);
   const privAll = g.messages.private[playerId] || [];
   const view = {
-    id: g.id, roomName: g.roomName, script: { id: g.script.id, name: g.script.name, description: g.script.description },
+    id: g.id, roomName: g.roomName, round: g.roundNo || 1, script: { id: g.script.id, name: g.script.name, description: g.script.description },
     phase: g.phase, day: g.day, settings: g.settings, winner: g.winner, winnerReason: g.winnerReason,
     // 注意：assignmentReport 含「谁是什么角色」的座次建议，绝不能下发给玩家端
     me: {
@@ -1028,6 +1506,14 @@ function getPlayerView(g, playerId) {
       role: { id: shown.id, name: shown.name, en: shown.en, type: shown.type, alignment: shown.alignment, ability: shown.ability },
       // 按官方规则，玩家不会被告知自己是否中毒/醉酒：这里只保留玩家可自知的信息
       status: { abilityUsed: p.abilityUsed, masterId: p.masterId, isEvil: charOf(g, p).alignment === 'evil' },
+      // 玩家侧可实时看到的状态栏（不含中毒/醉酒）
+      statusList: [
+        p.alive ? { key: 'alive', label: '存活' } : { key: 'dead', label: p.ghostVote ? '死亡 · 仍有幽灵票' : '死亡 · 幽灵票已用' },
+        p.abilityUsed ? { key: 'used', label: '能力已使用' } : null,
+        p.masterId ? { key: 'master', label: '须服从主人投票' } : null
+      ].filter(Boolean),
+      // 本地即时结算技能（不经 AI）；酒鬼按假身份获得对应技能描述
+      localSkill: localSkillOf(g, p),
       publicAbility: shown.publicAbility || null
     },
     players: g.players.slice().sort((a, b) => a.seat - b.seat).map(x => ({
@@ -1053,7 +1539,8 @@ function getPlayerView(g, playerId) {
       onBlock: g.dayState.onBlock ? { nomineeId: g.dayState.onBlock.nomineeId, votes: g.dayState.onBlock.votes } : null,
       tieFloor: g.dayState.tieFloor ?? null,
       executed: g.dayState.executed ? { id: g.dayState.executed.id, name: g.dayState.executed.name } : null,
-      publicActions: g.dayState.publicActions
+      // 只暴露公开字段：绝不能把 incap（中毒/醉酒）等状态带进玩家视图
+      publicActions: g.dayState.publicActions.map(a => ({ type: a.type, actorId: a.actorId, targetId: a.targetId || null, declaration: a.declaration || '', hit: !!a.hit }))
     },
     evilChat: (g.evilChatOpen && charOf(g, p).alignment === 'evil') ? g.messages.evil : null,
     evilMembers: (g.evilChatOpen && charOf(g, p).alignment === 'evil')
@@ -1063,15 +1550,23 @@ function getPlayerView(g, playerId) {
 }
 function getStorytellerView(g) {
   return {
-    id: g.id, roomName: g.roomName, script: g.script, phase: g.phase, day: g.day,
+    id: g.id, roomName: g.roomName, round: g.roundNo || 1, script: g.script, phase: g.phase, day: g.day,
     winner: g.winner, winnerReason: g.winnerReason, stKey: g.stKey,
     assignmentReport: g.assignmentReport, evilChatOpen: !!g.evilChatOpen,
     grimoire: g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({
       id: p.id, name: p.name, seat: p.seat, profile: p.profile,
       roleId: p.roleId, roleName: charOf(g, p).name, alignment: charOf(g, p).alignment, type: charOf(g, p).type,
-      displayedRoleId: p.displayedRoleId, alive: p.alive, poisoned: p.poisoned, drunk: p.drunk,
-      protected: p.protected, abilityUsed: p.abilityUsed, ghostVote: p.ghostVote, masterId: p.masterId
+      displayedRoleId: p.displayedRoleId, displayedRoleName: p.displayedRoleId ? (g.script.characters[p.displayedRoleId]?.name || '') : '',
+      alive: p.alive, poisoned: p.poisoned, drunk: p.drunk,
+      protected: p.protected, abilityUsed: p.abilityUsed, ghostVote: p.ghostVote, masterId: p.masterId,
+      // 每个玩家/角色的实时状态栏 + 预计算派生字段（邻座、邻座邪恶数、距最近邪恶距离）
+      statuses: statusListOf(p), statusCheck: statusCheck(g, p),
+      derived: p.derived ? { leftName: p.derived.leftName, leftSeat: p.derived.leftSeat, rightName: p.derived.rightName, rightSeat: p.derived.rightSeat,
+        leftEvil: p.derived.leftEvil, rightEvil: p.derived.rightEvil, neighborEvilCount: p.derived.neighborEvilCount,
+        aliveNeighborEvilCount: p.derived.aliveNeighborEvilCount, nearestEvil: p.derived.nearestEvil, nearestAliveEvil: p.derived.nearestAliveEvil } : null
     })),
+    derived: g.derived || null,
+    record: { entries: getRecord(g, { publicOnly: false, limit: 80, includeSecrets: true }), total: ensureRecord(g).entries.length },
     night: { stepIndex: g.night.stepIndex, steps: g.night.steps, awaiting: g.night.awaiting, events: g.night.events },
     dayState: g.dayState,
     publicMessages: g.messages.public,
@@ -1084,7 +1579,7 @@ function getStorytellerView(g) {
     privateThreads: g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({
       playerId: p.id, name: p.name, seat: p.seat, alive: p.alive,
       pending: (g.approvals || []).some(a => a.playerId === p.id && a.status === 'pending'),
-      messages: (g.messages.private[p.id] || []).filter(m => ['ask', 'answer', 'storyteller', 'system'].includes(m.kind))
+      messages: (g.messages.private[p.id] || []).filter(m => ['ask', 'answer', 'storyteller', 'system', 'info'].includes(m.kind))
     })),
     evilChatVisible: g.settings.stCanViewEvilChat ? g.messages.evil : null,
     settings: g.settings,
@@ -1108,7 +1603,9 @@ function reorderSeats(g, order) {
   const ids = new Set(g.players.map(p => p.id));
   if (new Set(order).size !== order.length || order.some(id => !ids.has(id))) throw new Error('座次顺序无效');
   order.forEach((id, i) => { const p = g.players.find(x => x.id === id); p.seat = i + 1; });
+  recomputeDerived(g); // 座次变化 → 邻座/邪恶距离等派生字段实时更新
   g.log.push({ at: Date.now(), text: '说书人按现实圆桌位置调整了座次' });
+  record(g, 'seats', { text: '说书人按现实圆桌位置调整了座次', secret: false });
   pushPublic(g, '【说书人】已按现实座位重新排定圆桌顺序。', 'system');
   saveGames();
   return g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({ id: p.id, name: p.name, seat: p.seat }));
@@ -1200,12 +1697,44 @@ function storytellerReply(g, playerId, text) {
   return { ok: true, resolvedPending: resolved };
 }
 
+// ---------------- 玩家提问的确定性送达 + 实时状态签名 ----------------
+function deliverPlayerAnswer(g, playerId, question, answer, meta = {}) {
+  const p = g.players.find(x => x.id === playerId);
+  if (!p) throw new Error('玩家不存在');
+  if (question) pushPrivate(g, playerId, String(question), 'ask', { from: 'player', route: meta.route || 'ask' });
+  pushPrivate(g, playerId, String(answer), meta.msgKind || 'answer', { from: 'storyteller', source: meta.source || 'ai', route: meta.route || '', skill: !!meta.skill });
+  g.log.push({ at: Date.now(), text: `${p.name} 提问（${meta.route || 'ask'}）：${String(question || '').slice(0, 50)}` });
+  saveGames();
+  return answer;
+}
+// 轻量状态签名：服务端 SSE 用它检测变化并实时推送
+function stateSig(g) {
+  return JSON.stringify({
+    p: g.phase, d: g.day, w: g.winner || '', r: g.roundNo || 1,
+    m: [g.messages.public.length, g.messages.evil.length,
+      Object.keys(g.messages.private).sort().map(k => k + ':' + g.messages.private[k].length).join(',')],
+    pl: g.players.map(p => [p.id, p.seat, p.alive, p.poisoned, p.drunk, p.protected, p.ghostVote, p.abilityUsed, p.roleId, p.masterId || '', (p.statuses || []).length].join('/')).join('|'),
+    n: [g.night.stepIndex, g.night.steps.length, g.night.awaiting ? g.night.awaiting.playerId + ':' + g.night.awaiting.step : '', g.night.events.length].join('|'),
+    ds: [g.dayState.mode, g.dayState.speechIndex, g.dayState.speechOrder.length, g.dayState.nominations.length,
+      g.dayState.currentNomination ? JSON.stringify(g.dayState.currentNomination.votes) + (g.dayState.currentNomination.settled ? 'S' : '') : '',
+      g.dayState.onBlock ? g.dayState.onBlock.nomineeId + ':' + g.dayState.onBlock.votes : '',
+      g.dayState.tieFloor ?? '', g.dayState.executed?.id || '', g.dayState.publicActions.length].join('|'),
+    a: (g.approvals || []).map(a => a.status).join(','), ap: (g.approvedLog || []).length,
+    rec: g.record?.entries?.length || 0, sc: g.storytellerCards?.length || 0,
+    ev: g.evilChatOpen ? 1 : 0, ste: g.settings?.stCanViewEvilChat ? 1 : 0
+  });
+}
+
 module.exports = {
   listScripts, getScript, saveScript, validateScript,
-  assignRoles, createGame, getGame, getPlayerView, getStorytellerView,
+  assignRoles, createGame, getGame, getPlayerView, getStorytellerView, beginNight,
   executeNightStep, submitNightAction, finishNight,
   startSpeechPhase, finishSpeech, speak, startNominationPhase, nominate, castVote, settleVote,
-  executeNominee, finishNominations, endDay, usePublicAbility, askStoryteller, pushEvil, persist,
+  executeNominee, finishNominations, endDay, usePublicAbility, askStoryteller, pushEvil, pushPublic, pushPrivate, persist,
   getKnowledge, searchKnowledge, RULES_KB, ROLE_INDEX, misinfo,
-  resolvePlayer, reorderSeats, playerChat, proposeApproval, decideApproval, setEvilChatVisibility, storytellerReply
+  resolvePlayer, reorderSeats, playerChat, proposeApproval, decideApproval, setEvilChatVisibility, storytellerReply,
+  // 本轮新增：实时状态栏 / 本场记录 / 预计算派生字段 / 本地技能结算 / AI 快照 / 同房间继续
+  STATUS_LABEL, addStatus, removeStatus, statusCheck, statusListOf, syncStatusFlags,
+  record, getRecord, recomputeDerived, LOCAL_SKILLS, localSkillOf, answerSkillQuery, deliverSkillInfo,
+  answerRecordQuery, getAiSnapshot, continueGame, deliverPlayerAnswer, stateSig
 };

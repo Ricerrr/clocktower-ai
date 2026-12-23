@@ -1,7 +1,8 @@
 'use strict';
 const state = {
   gameId: '', playerId: '', seat: 0, token: '', view: null, script: null,
-  pollTimer: null, seenDawn: '', pendingApproval: false, refreshing: false
+  pollTimer: null, seenDawn: '', pendingApproval: false, refreshing: false,
+  stream: null, streamOn: false, round: 0, skillSig: ''
 };
 let nightSig = '';
 const auth = () => ({ playerId: state.playerId, token: state.token });
@@ -10,14 +11,37 @@ function renderMyRole() {
   const v = state.view, me = v.me;
   const evil = me.status.isEvil;
   $('myRole').className = 'my-role ' + (evil ? 'evil' : '');
-  const st = [
-    me.alive ? '存活' : (me.ghostVote ? '死亡 · 仍有幽灵票' : '死亡 · 幽灵票已用'),
-    me.status.abilityUsed ? '能力已用' : ''
-  ].filter(Boolean).join(' · ');
+  // 玩家侧状态栏：只显示玩家自己可以知道的状态（存活/幽灵票/能力是否用过/是否需服从主人），绝不含中毒/醉酒
+  const pills = (me.statusList || []).map(s => `<span class="status-pill ${s.key === 'dead' ? 'dead' : s.key === 'master' ? 'bad' : ''}">${esc(s.label)}</span>`).join('');
   $('myRole').innerHTML = `<div class="row" style="justify-content:space-between"><div class="mr-name">${esc(me.role.name)} <small style="font-size:12px;color:var(--muted);font-weight:400">${esc(me.role.en || '')}</small></div>
       <span class="pill ${evil ? 'evil' : 'good'}">${evil ? '邪恶' : '善良'} · ${typeLabel(me.role.type)}</span></div>
     <div class="mr-ab">${esc(me.role.ability)}</div>
-    <div class="mr-status">${me.seat}号 ${esc(me.name)} · ${st}</div>`;
+    <div class="mr-status">${me.seat}号 ${esc(me.name)}</div>
+    <div class="status-pills">${pills || '<span class="status-pill">存活</span>'}</div>`;
+}
+// 角色技能卡：本地即时结算（不经 AI）
+function renderSkillCard() {
+  const v = state.view; if (!v) return;
+  const card = $('skillCard'), ls = v.me?.localSkill;
+  if (!ls) { card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+  const sig = [ls.id, ls.label, v.me.alive ? 1 : 0].join('|');
+  if (state.skillSig === sig) return;
+  state.skillSig = sig;
+  $('skillHint').innerHTML = `<b style="color:var(--gold)">${esc(ls.label)}</b>：${esc(ls.desc)}。结果由本地规则引擎即时结算（不经过 AI），只告知你的角色应得的信息。`;
+  const btn = $('skillQueryBtn');
+  btn.textContent = `查看我当前能获得的信息（${ls.label}）`;
+  btn.disabled = false;
+  btn.onclick = querySkill;
+}
+async function querySkill() {
+  const btn = $('skillQueryBtn'); if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const j = await api(`/api/games/${state.gameId}/skill/query`, 'POST', auth());
+    toast(j.result?.text || '已结算');
+    if (j.view) applyView(j.view);
+  } catch (e) { toast(e.message); } finally { btn.disabled = false; }
 }
 function renderRoundTable() {
   const v = state.view;
@@ -81,6 +105,7 @@ function renderPrivateLog() {
     const t = m.at ? `<span class="bubble-time">${fmtTime(m.at)}</span>` : '';
     if (m.kind === 'ask') return `<div class="bubble me">${esc(m.text)}${t}</div>`;
     if (m.kind === 'answer' || m.kind === 'storyteller') return `<div class="bubble st"><b>说书人</b>${esc(m.text)}${t}</div>`;
+    if (m.kind === 'info') return `<div class="bubble st skill"><b>${m.skill ? '技能结算' : '说书人'}</b>${esc(m.text)}${t}</div>`;
     if (m.kind === 'system') return `<div class="bubble sys">${esc(m.text)}</div>`;
     return `<div class="bubble info"><b>说书人私信</b>${esc(m.text)}${t}</div>`;
   }).join('') + (v.pendingAsk ? '<div class="bubble sys pending-b">已送达，等待说书人回复…</div>' : '');
@@ -132,8 +157,11 @@ let actionSig = '';
 function renderActions() {
   const v = state.view, bar = $('actionBar');
   if (v.phase === 'ended') {
-    const htmlEnd = `<span class="pill gold">${esc(v.winnerReason)}</span>`;
-    if (bar.dataset.sig !== 'ended|' + v.winnerReason) { bar.dataset.sig = 'ended|' + v.winnerReason; bar.classList.remove('hidden'); bar.innerHTML = htmlEnd; }
+    const htmlEnd = `<span class="pill gold">${esc(v.winnerReason || '本局结束')}</span><span class="hint" style="margin:0">等待说书人开启下一局：同一房间、保留座位，会自动分配新角色。</span>`;
+    if (bar.dataset.sig !== 'ended|' + v.winnerReason + '|' + (v.round || 1)) {
+      bar.dataset.sig = 'ended|' + v.winnerReason + '|' + (v.round || 1);
+      bar.classList.remove('hidden'); bar.innerHTML = htmlEnd;
+    }
     return;
   }
   let html = '';
@@ -177,16 +205,44 @@ function cn_id(v) {
 }
 function renderView() {
   const v = state.view; if (!v) return;
-  $('topSub').textContent = `${v.roomName} · ${v.script.name}`;
+  $('topSub').textContent = `${v.roomName} · ${v.script.name} · 第${v.round || 1}局`;
   $('phaseBadge').textContent = phaseLabel(v);
   $('aliveCount').textContent = `存活 ${v.players.filter(p=>p.alive).length}/${v.players.length}`;
   $('reviewBadge').textContent = v.settings?.reviewMode === 'human_review' ? 'AI 先答 · 说书人核对' : 'AI 自动回答';
-  renderMyRole(); renderRoundTable(); renderChatTarget(); renderPublicLog();
+  renderMyRole(); renderSkillCard(); renderRoundTable(); renderChatTarget(); renderPublicLog();
   renderPrivateLog(); renderWhispers(); renderNightAction(); renderEvil(); renderActions();
+}
+function resetLocalCaches() {
+  state.seenDawn = ''; state.skillSig = ''; nightSig = '';
+  ['publicLog', 'privateLog', 'whisperLog', 'evilLog'].forEach(id => { const el = $(id); if (el) el.dataset.sig = ''; });
+  const bar = $('actionBar'); if (bar) bar.dataset.sig = '';
+}
+// 应用服务端推送或拉取到的当前视图；同房间「继续下一局」时自动清空上次的本地渲染缓存
+function applyView(view) {
+  const prevRound = state.round;
+  state.view = view;
+  $('joinScreen').classList.add('hidden'); $('gameScreen').classList.remove('hidden');
+  if (prevRound && (view.round || 1) !== prevRound) resetLocalCaches();
+  state.round = view.round || 1;
+  renderView();
+  if (!state.script || state.script.id !== view.script.id) {
+    api('/api/scripts/' + view.script.id).then(j => { state.script = j.script; }).catch(() => {});
+  }
+}
+function startStream() {
+  if (state.stream || !state.gameId || !state.playerId) return;
+  state.stream = connectStream(
+    `/api/games/${state.gameId}/stream?role=player&playerId=${encodeURIComponent(state.playerId)}&token=${encodeURIComponent(state.token || '')}`,
+    view => { state.streamOn = true; applyView(view); },
+    ok => { state.streamOn = !!ok; }
+  );
 }
 function startPolling() {
   if (state.pollTimer) return;
-  state.pollTimer = setInterval(() => { if (document.visibilityState !== 'hidden') refreshView(); }, 1800);
+  // SSE 实时推送为主；只有实时连接不可用时才用轮询兜底
+  state.pollTimer = setInterval(() => {
+    if (document.visibilityState !== 'hidden' && !state.streamOn) refreshView();
+  }, 5000);
 }
 async function refreshView() {
   if (!state.gameId || !state.playerId) return;
@@ -194,11 +250,9 @@ async function refreshView() {
   state.refreshing = true;
   try {
     const j = await api(`/api/games/${state.gameId}/player/${encodeURIComponent(state.playerId)}?token=${encodeURIComponent(state.token)}`);
-    state.view = j.view;
-    $('joinScreen').classList.add('hidden'); $('gameScreen').classList.remove('hidden');
-    renderView();
+    applyView(j.view);
+    startStream();
     startPolling();
-    if (!state.script || state.script.id !== v().script.id) state.script = (await api('/api/scripts/' + state.view.script.id)).script;
   } catch (e) {
     if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
     toast('连接失败：' + e.message);
@@ -256,9 +310,11 @@ $('joinBtn').onclick = () => join($('inRoom').value.trim(), $('inSeat').value.tr
 
 async function join(room, seat, name, token) {
   try {
+    if (state.stream) { state.stream.close(); state.stream = null; state.streamOn = false; }
     const qs = token ? `token=${encodeURIComponent(token)}` : `seat=${encodeURIComponent(seat)}`;
     const r = await api(`/api/games/${encodeURIComponent(room)}/resolve?${qs}`);
     state.gameId = room; state.playerId = r.playerId; state.seat = r.seat; state.token = r.token || token || '';
+    state.round = 0; state.view = null;
     localStorage.setItem('ct_player_room', room); localStorage.setItem('ct_player_id', r.playerId); localStorage.setItem('ct_player_token', state.token);
     await refreshView();
     toast(`已入座 ${r.seat}号`);
