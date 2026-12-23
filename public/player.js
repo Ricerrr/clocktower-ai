@@ -339,10 +339,14 @@ function renderRoundTable() {
   const ds = view.dayState || {};
   const speakerId = ds.mode === 'speech' ? ds.currentSpeakerId : null;
   const box = $('roundTable');
-  // 邪恶玩家：圆桌上直接显示每位邪恶队友的真实角色
+  // 圆桌上直接显示角色：自己的角色显示在自己名字下面；邪恶阵营还会显示每位邪恶队友的真实角色
   const evilRoles = {};
   (view.evilMembers || []).forEach(m => { if (m.id !== state.playerId) evilRoles[m.id] = m.roleName; });
-  const tablePlayers = (view.players || []).map(p => evilRoles[p.id] ? { ...p, roleName: evilRoles[p.id] } : p);
+  const selfRole = view.me?.role?.name || '';
+  const tablePlayers = (view.players || []).map(p => {
+    const rn = p.id === state.playerId ? selfRole : (evilRoles[p.id] || '');
+    return rn ? { ...p, roleName: rn } : p;
+  });
   const sig = JSON.stringify(['g', view.phase, view.day, view.round, speakerId,
     tablePlayers.map(p => [p.id, p.name, p.seat, p.alive, p.speaking, p.roleName || ''])]);
   if (box.dataset.sig === sig) return;
@@ -655,17 +659,16 @@ function applyViewIfChanged(view) {
   applyView(view); return true;
 }
 function startStream() {
-  startPolling(); // 热刷新始终开启，不依赖 SSE
-  // 测试台内嵌多个机器人手机框时只走热刷新，避免浏览器同域 SSE 长连接数被占满
-  if (EMBED) return;
+  startPolling(); // 轮询只做兜底校准（4 秒一次），实时更新走 WebSocket 广播
   if (state.stream || !state.gameId || !state.playerId) return;
-  state.stream = connectStream(
-    `/api/games/${state.gameId}/stream?role=player&playerId=${encodeURIComponent(state.playerId)}&token=${encodeURIComponent(state.token || '')}`,
+  state.stream = connectWS(
+    `/ws?role=player&game=${encodeURIComponent(state.gameId)}&playerId=${encodeURIComponent(state.playerId)}&token=${encodeURIComponent(state.token || '')}`,
     view => { state.streamOn = true; setLive(true); applyViewIfChanged(view); },
     ok => {
       state.streamOn = !!ok; setLive(!!ok);
-      if (ok && state.hot) state.hot.kick(); // 推送重连后立刻校准一次
-    }
+      if (ok && state.hot) state.hot.kick();
+    },
+    () => onRoomClosed('说书人已关闭了房间')
   );
 }
 function closeStream() {
@@ -675,7 +678,20 @@ function closeStream() {
 }
 function startPolling() {
   if (state.hot) return;
-  state.hot = startAutoRefresh(() => refreshView(true), { intervalMs: 1500 });
+  state.hot = startAutoRefresh(() => refreshView(true), { intervalMs: 4000 });
+}
+// 说书人一键关闭房间后：停止所有连接并回到加入页提示
+function onRoomClosed(msg) {
+  closeStream();
+  state.view = null; state.viewSig = '';
+  if (!EMBED && !SOLO) {
+    try { localStorage.removeItem('ct_player_room'); localStorage.removeItem('ct_player_id'); localStorage.removeItem('ct_player_token'); } catch (e) {}
+  }
+  showScreen('join');
+  const roomEl = $('inRoom'); if (roomEl) roomEl.value = '';
+  const pinEl = $('inPin'); if (pinEl) pinEl.value = '';
+  showModal('房间已关闭', `<p class="hint">${esc(msg || '说书人已关闭了本房间')}，房间号与加入链接都已失效。请向说书人索取新的房间号或加入链接。</p>`);
+  toast(msg || '房间已关闭');
 }
 function stopPolling() {
   if (state.hot) { state.hot.stop(); state.hot = null; }
@@ -699,7 +715,8 @@ async function refreshView(silent) {
     const j = await api(`/api/games/${state.gameId}/player/${encodeURIComponent(state.playerId)}?token=${encodeURIComponent(state.token)}`);
     applyViewIfChanged(j.view);
   } catch (e) {
-    if (e.code === 'PLAYER_AUTH' || e.code === 'FORBIDDEN') kickToLogin('登录已失效（可能已在其他设备登录）：请用名字+座位密码重新登录');
+    if (e.code === 'ROOM_CLOSED') { onRoomClosed(e.message || '房间已关闭'); }
+    else if (e.code === 'PLAYER_AUTH' || e.code === 'FORBIDDEN') kickToLogin('登录已失效（可能已在其他设备登录）：请用名字+座位密码重新登录');
     else if (!silent && Date.now() - state.lastRefreshToast > 6000) {
       state.lastRefreshToast = Date.now();
       toast('连接失败：' + e.message);

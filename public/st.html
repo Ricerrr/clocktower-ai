@@ -76,6 +76,7 @@
     <div class="mt-txt"><div class="mt-title" id="waitTitle">等待玩家加入</div><div class="mt-sub" id="waitSub"></div></div>
     <div class="mt-right">
       <span id="waitLiveDot" class="live-dot"></span>
+      <button id="waitClose" class="btn btn-danger btn-sm" title="一键关闭房间：所有玩家断开，房间号失效">关闭房间</button>
       <button id="waitBack" class="btn btn-ghost btn-sm">退出</button>
     </div>
   </header>
@@ -103,6 +104,7 @@
     <div class="mt-txt"><div class="mt-title" id="deskTitle">房间</div><div class="mt-sub"><span id="phaseBadge"></span> · <span id="roundBadge"></span></div></div>
     <div class="mt-right">
       <span id="liveDot" class="live-dot"></span>
+      <button id="deskClose" class="btn btn-danger btn-sm" title="一键关闭房间：所有玩家断开，房间号失效">关闭房间</button>
       <button id="backLobby" class="btn btn-ghost btn-sm">退出</button>
     </div>
   </header>
@@ -171,6 +173,11 @@
       <div class="m-card">
         <div class="m-card-head"><h2>魔典表 · 真实角色与状态</h2><span id="misinfoBadge" class="pill"></span></div>
         <div id="grimoireBox"></div>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-head"><h2>本局总流程</h2><span id="timelineCount" class="pill gold">0 条</span></div>
+        <div id="timelineBox" class="timeline"></div>
       </div>
     </section>
 

@@ -1,28 +1,57 @@
 'use strict';
 
 const express = require('express');
+const http = require('http');
+const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const E = require('./engine');
 const AI = require('./storyteller_ai');
 const PARSER = require('./script_parser');
 const AUTH = require('./auth');
+const LOG = require('./logger');
 
 const app = express();
 app.use(express.json({ limit: '8mb' }));
+// 慢请求 / 5xx 记录到 data/logs/slow.log，方便定位卡顿来源
+app.use((req, res, next) => {
+  const t = Date.now();
+  res.on('finish', () => {
+    const ms = Date.now() - t;
+    if (res.statusCode >= 500 || ms > 600) LOG.access({ method: req.method, url: req.path, status: res.statusCode, ms });
+  });
+  next();
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 const ok = (res, data) => res.json({ ok: true, ...data });
+// 业务校验错误（普通 Error / 显式业务码）返回 4xx，只有真正的程序异常（TypeError 等）才算 500 并写入 error.log
+const statusFor = (e, code = 400) => {
+  const c = e && e.code;
+  if (c === 'ST_AUTH') return 401;
+  if (c === 'PLAYER_AUTH' || c === 'FORBIDDEN') return 403;
+  if (c === 'ROOM_CLOSED') return 404;
+  const biz = e && e.constructor === Error; // 纯 Error 为业务校验提示；子类（TypeError/ReferenceError...）为程序异常
+  return code >= 500 && biz ? 400 : code;
+};
 const fail = (res, e, code = 400) => {
   const c = e && e.code;
-  const status = c === 'ST_AUTH' ? 401 : (c === 'PLAYER_AUTH' || c === 'FORBIDDEN') ? 403 : code;
-  res.status(status).json({ ok: false, error: e.message || String(e), ...(c ? { code: c } : {}) });
+  res.status(statusFor(e, code)).json({ ok: false, error: e.message || String(e), ...(c ? { code: c } : {}) });
 };
 const wrap = fn => (req, res) => {
-  try { Promise.resolve(fn(req, res)).catch(e => fail(res, e, 500)); }
-  catch (e) { fail(res, e); }
+  const onErr = e => {
+    const st = statusFor(e, 500);
+    if (st >= 500) { try { LOG.error(`${req.method} ${req.path}`, e, { ip: req.ip, status: st }); } catch (_) {} }
+    if (!res.headersSent) fail(res, e, 500);
+  };
+  try { Promise.resolve(fn(req, res)).catch(onErr); }
+  catch (e) { onErr(e); }
 };
-const requireGame = id => { const g = E.getGame(id); if (!g) throw new Error('房间不存在'); return g; };
+const requireGame = id => {
+  const g = E.getGame(id);
+  if (!g) { const e = new Error('房间不存在或已被说书人关闭'); e.code = 'ROOM_CLOSED'; throw e; }
+  return g;
+};
 const requireST = (g, key) => { if (key !== g.stKey) throw new Error('说书人密钥错误'); };
 // 玩家操作统一严格校验令牌：必须有令牌、令牌必须属于该玩家；声明了 playerId 时也必须一致
 const pid = (g, body) => {
@@ -111,6 +140,34 @@ app.post('/api/auth/st/password', wrap((req, res) => {
   // 修改密码后旧会话全部失效，需要重新登录（当前会话也清掉）
   AUTH.destroySession(sessionOf(req));
   ok(res, { changed: true });
+}));
+
+// 客户端脚本报错上报（页面异常 / 未捕获 Promise 等），写入 data/logs/error.log
+const clientErrHits = new Map();
+app.post('/api/client-error', (req, res) => {
+  try {
+    const ip = req.ip || req.socket?.remoteAddress || '';
+    const now = Date.now();
+    const x = clientErrHits.get(ip) || { n: 0, t: now };
+    if (now - x.t > 60000) { x.n = 0; x.t = now; }
+    x.n++; clientErrHits.set(ip, x);
+    if (x.n <= 60) LOG.client(req.body || {}, { ip });
+  } catch (e) {}
+  res.json({ ok: true });
+});
+app.get('/api/logs', wrap((req, res) => {
+  requireSTAuth(req);
+  const n = Math.min(300, Math.max(1, Number(req.query.limit) || 120));
+  ok(res, { lines: LOG.recentLines(n), entries: LOG.recentEntries(n) });
+}));
+
+// 说书人一键关闭房间：玩家端会立刻收到 closed 推送并断开，房间号与加入链接作废
+app.post('/api/games/:id/close', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  if (req.body && req.body.stKey) requireST(g, req.body.stKey); else requireSTAuth(req);
+  E.closeRoom(g);
+  closeRoomClients(g.id);
+  ok(res, { closed: true, gameId: g.id });
 }));
 
 app.get('/api/scripts', wrap((req, res) => ok(res, { scripts: E.listScripts() })));
@@ -606,7 +663,190 @@ const pushTimer = setInterval(() => {
 }, 300);
 if (pushTimer.unref) pushTimer.unref();
 
-app.listen(PORT, HOST, () => {
+// ---------------- WebSocket 实时广播（一发多，单连接/标签页，不受浏览器 6 条 HTTP 长连接限制） ----------------
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const wsRooms = new Map(); // gameId -> Set<client>
+const wsLastSig = new Map();
+function wsEncode(text) {
+  const payload = Buffer.from(String(text), 'utf8');
+  const len = payload.length;
+  let head;
+  if (len < 126) head = Buffer.from([0x81, len]);
+  else if (len < 65536) { head = Buffer.alloc(4); head[0] = 0x81; head[1] = 126; head.writeUInt16BE(len, 2); }
+  else { head = Buffer.alloc(10); head[0] = 0x81; head[1] = 127; head.writeUInt32BE(Math.floor(len / 4294967296), 2); head.writeUInt32BE(len >>> 0, 6); }
+  return Buffer.concat([head, payload]);
+}
+function wsSend(client, data) {
+  try {
+    client.socket.write(wsEncode(typeof data === 'string' ? data : JSON.stringify(data)));
+    return true;
+  } catch (e) { return false; }
+}
+// 直接发送已序列化好的 JSON 字符串（带帧头），避免重复 stringify
+function wsSendText(client, text) {
+  try { client.socket.write(wsEncode(text)); return true; } catch (e) { return false; }
+}
+function wsAuth(urlObj) {
+  const g = E.getGame(urlObj.searchParams.get('game') || '');
+  if (!g) return { error: '房间不存在或已被关闭' };
+  const role = urlObj.searchParams.get('role') === 'st' ? 'st' : 'player';
+  if (role === 'st') {
+    if (urlObj.searchParams.get('key') !== g.stKey) return { error: '说书人密钥错误' };
+    return { g, role, playerId: null };
+  }
+  const playerId = urlObj.searchParams.get('playerId') || '';
+  const token = urlObj.searchParams.get('token') || '';
+  if (!g.players.some(p => p.id === playerId)) return { error: '玩家不存在' };
+  if (!token || g.playerTokens?.[playerId] !== token) return { error: '玩家令牌无效' };
+  return { g, role, playerId };
+}
+function addWsClient(gid, c) {
+  if (!wsRooms.has(gid)) wsRooms.set(gid, new Set());
+  wsRooms.get(gid).add(c);
+}
+function removeWsClient(gid, c) {
+  if (c.removed) return;
+  c.removed = true;
+  const set = wsRooms.get(gid);
+  if (!set) return;
+  set.delete(c);
+  if (!set.size) { wsRooms.delete(gid); wsLastSig.delete(gid); }
+}
+function closeRoomClients(gid) {
+  const set = wsRooms.get(gid);
+  if (set) {
+    for (const c of [...set]) {
+      wsSend(c, { type: 'closed', reason: '说书人已关闭房间' });
+      try { c.socket.end(Buffer.from([0x88, 0x00])); } catch (e) {}
+      c.removed = true;
+    }
+  }
+  wsRooms.delete(gid); wsLastSig.delete(gid);
+  const sse = streamSubs.get(gid);
+  if (sse) { for (const c of [...sse]) { try { c.res.end(); } catch (e) {} } streamSubs.delete(gid); streamSigs.delete(gid); }
+}
+// 广播一局的最新视图：同一局同一时刻只计算一次；某端视图没变则不重复发送
+function wsPushGame(g, force = false) {
+  const set = wsRooms.get(g.id);
+  if (!set || !set.size) return;
+  let sig;
+  try { sig = E.stateSig(g); } catch (e) { LOG.error('stateSig', e, { gameId: g.id }); return; }
+  if (!force && wsLastSig.get(g.id) === sig) return;
+  wsLastSig.set(g.id, sig);
+  let stText = '';
+  const playerTexts = new Map();
+  for (const c of [...set]) {
+    let text = '';
+    try {
+      if (c.role === 'st') {
+        if (!stText) stText = JSON.stringify({ type: 'view', view: E.getStorytellerView(g) });
+        text = stText;
+      } else {
+        if (!playerTexts.has(c.playerId)) {
+          const pv = E.getPlayerView(g, c.playerId);
+          playerTexts.set(c.playerId, JSON.stringify({ type: 'view', view: pv }));
+        }
+        text = playerTexts.get(c.playerId);
+      }
+    } catch (e) {
+      LOG.error('wsPushGame.view', e, { gameId: g.id, role: c.role, playerId: c.playerId });
+      continue;
+    }
+    if (!text || text === c.lastSent) continue;
+    if (wsSendText(c, text)) c.lastSent = text;
+    else { removeWsClient(g.id, c); try { c.socket.destroy(); } catch (e) {} }
+  }
+}
+function wsParseFrames(gid, client, chunk) {
+  client.buf = client.buf && client.buf.length ? Buffer.concat([client.buf, chunk]) : chunk;
+  let buf = client.buf;
+  while (buf.length >= 2) {
+    const op = buf[0] & 0x0f;
+    const masked = (buf[1] & 0x80) !== 0;
+    let len = buf[1] & 0x7f, off = 2;
+    if (len === 126) { if (buf.length < 4) break; len = buf.readUInt16BE(2); off = 4; }
+    else if (len === 127) { if (buf.length < 10) break; len = buf.readUInt32BE(6); off = 10; }
+    let mask = null;
+    if (masked) { if (buf.length < off + 4) break; mask = buf.subarray(off, off + 4); off += 4; }
+    if (buf.length < off + len) break;
+    let payload = Buffer.from(buf.subarray(off, off + len));
+    if (masked) for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+    buf = buf.subarray(off + len);
+    if (op === 0x8) { // close
+      try { client.socket.end(Buffer.from([0x88, 0x00])); } catch (e) {}
+      removeWsClient(gid, client);
+      if (client.onGone) client.onGone();
+      return;
+    } else if (op === 0x9) { // ping → pong
+      try { const p = payload.subarray(0, 120); client.socket.write(Buffer.concat([Buffer.from([0x8a, p.length]), p])); } catch (e) {}
+    } else if (op === 0x1) {
+      if (payload.length > 4096) continue;
+      let j = null;
+      try { j = JSON.parse(payload.toString('utf8')); } catch (e) {}
+      if (j && j.type === 'ping') wsSend(client, { type: 'pong', at: Date.now() });
+    }
+  }
+  client.buf = buf;
+}
+const httpServer = http.createServer(app);
+// 不设置 maxConnections（Node 默认不限制并发连接，满足 14+ 玩家 + 说书人端同时在线；设为 0 反而会拒绝所有连接）
+httpServer.keepAliveTimeout = 30000;
+httpServer.headersTimeout = 40000;
+httpServer.on('upgrade', (req, socket) => {
+  socket.on('error', () => { try { socket.destroy(); } catch (e) {} });
+  let urlObj;
+  try { urlObj = new URL(req.url, 'http://localhost'); } catch (e) { try { socket.destroy(); } catch (_) {} return; }
+  if (urlObj.pathname !== '/ws') { try { socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); socket.destroy(); } catch (e) {} return; }
+  const auth = wsAuth(urlObj);
+  const key = req.headers['sec-websocket-key'];
+  if (auth.error || !key) {
+    const msg = auth.error || 'WebSocket 握手失败';
+    try {
+      socket.write(`HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n${msg}`);
+      socket.destroy();
+    } catch (e) {}
+    return;
+  }
+  const accept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  socket.setNoDelay(true);
+  const gid = auth.g.id;
+  const client = { socket, role: auth.role, playerId: auth.playerId, lastSent: '', buf: Buffer.alloc(0), removed: false, onGone: null };
+  addWsClient(gid, client);
+  client.onGone = () => removeWsClient(gid, client);
+  socket.on('data', chunk => { try { wsParseFrames(gid, client, chunk); } catch (e) { LOG.error('wsParseFrames', e, { gameId: gid }); } });
+  socket.on('close', () => { removeWsClient(gid, client); });
+  try { wsPushGame(auth.g, true); } catch (e) { LOG.error('ws initial push', e, { gameId: gid }); }
+});
+// 实时循环：每 180ms 检查有 WS 客户端的房间；超时由 tickGame 结算，状态变化才广播一次
+const wsTickTimer = setInterval(() => {
+  for (const gid of [...wsRooms.keys()]) {
+    const g = E.getGame(gid);
+    if (!g) { closeRoomClients(gid); continue; }
+    try {
+      E.tickGame(g);
+      wsPushGame(g);
+    } catch (e) { LOG.error('wsTick', e, { gameId: gid }); }
+  }
+  // 心跳（25 秒一次 ping 帧，保持 NAT/代理不断开，同时清理半开连接）
+  const now = Date.now();
+  if (now - (wsTickTimer._lastPing || 0) > 25000) {
+    wsTickTimer._lastPing = now;
+    for (const set of wsRooms.values()) for (const c of set) { try { c.socket.write(Buffer.from([0x89, 0x00])); } catch (e) {} }
+  }
+}, 180);
+if (wsTickTimer.unref) wsTickTimer.unref();
+
+function shutdown() {
+  try { E.flushGamesSync(); } catch (e) {}
+  process.exit(0);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+process.on('uncaughtException', e => { LOG.error('uncaughtException', e); });
+process.on('unhandledRejection', e => { LOG.error('unhandledRejection', e); });
+
+httpServer.listen(PORT, HOST, () => {
   console.log(`Clocktower AI Storyteller running at http://127.0.0.1:${PORT}`);
   for (const ip of lanIPs()) console.log(`LAN: http://${ip}:${PORT}/st.html  |  http://${ip}:${PORT}/player.html`);
   console.log('----------------------------------------');

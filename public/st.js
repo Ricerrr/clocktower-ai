@@ -14,7 +14,7 @@ const state = {
   view: null, roles: [],
   tab: 'grim', chatTab: 'dm', moreTab: 'sheet',
   dmPlayer: (EMBED || SOLO) ? '' : (localStorage.getItem('ct_st_dm') || ''), dmSig: '', dmThreadsSig: '', dmAiBusy: false,
-  readKeys: new Set(), alertsDismissed: new Set(), turnMin: false, turnSig: '', skillFeedSig: '', alertsSig: '', pdirSig: '', suggestText: '',
+  readKeys: new Set(), alertsDismissed: new Set(), turnMin: false, turnSig: '', skillFeedSig: '', alertsSig: '', pdirSig: '', suggestText: '', tlSig: '',
   statusSig: '', sheetSig: '', stream: null, streamOn: false, viewSig: '', hot: null, lastRefreshToast: 0
 };
 
@@ -401,7 +401,7 @@ $('createRoomBtn').onclick = async () => {
     state.gameId = j.gameId; state.stKey = j.stKey;
     if (!EMBED && !SOLO) { localStorage.setItem('ct_st_game', j.gameId); localStorage.setItem('ct_st_key', j.stKey); }
     state.dmPlayer = ''; state.dmSig = ''; state.dmThreadsSig = ''; state.statusSig = ''; state.sheetSig = '';
-    state.turnSig = ''; state.skillFeedSig = ''; state.pdirSig = ''; state.alertsSig = ''; state.suggestText = '';
+    state.turnSig = ''; state.skillFeedSig = ''; state.pdirSig = ''; state.alertsSig = ''; state.suggestText = ''; state.tlSig = '';
     loadReadState(); hideSuggestion();
     applyView(j.view);
     startStream();
@@ -622,23 +622,24 @@ function detectNotifs(prev, view) {
 /* ---------------- 实时连接 + 热刷新 ---------------- */
 function startHotRefresh() {
   if (state.hot || !state.gameId) return;
-  state.hot = startAutoRefresh(() => refreshView(true), { intervalMs: 1500 });
+  // WebSocket 负责实时推送；轮询只做 4 秒一次的兜底校准
+  state.hot = startAutoRefresh(() => refreshView(true), { intervalMs: 4000 });
 }
 function stopHotRefresh() {
   if (state.hot) { state.hot.stop(); state.hot = null; }
 }
 function startStream() {
-  startHotRefresh(); // 无论 SSE 是否可用，都定时自动刷新兜底
-  // 测试台内嵌多个手机框时，只走热刷新：浏览器同域最多约 6 条长连接，多个 SSE 会互相占满导致卡住
-  if (EMBED) return;
+  startHotRefresh();
   if (state.stream || !state.gameId || !state.stKey) return;
-  state.stream = connectStream(
-    `/api/games/${state.gameId}/stream?role=st&key=${encodeURIComponent(state.stKey)}`,
+  // WebSocket 实时广播：一局一条连接，服务端状态变化时一次推给所有人（不再依赖 SSE 长连接与高频轮询）
+  state.stream = connectWS(
+    `/ws?role=st&game=${encodeURIComponent(state.gameId)}&key=${encodeURIComponent(state.stKey)}`,
     view => { state.streamOn = true; setLive(true); applyViewIfChanged(view); },
     ok => {
       state.streamOn = !!ok; setLive(!!ok);
-      if (ok && state.hot) state.hot.kick(); // 推送重连后立刻校准一次
-    }
+      if (ok && state.hot) state.hot.kick();
+    },
+    () => onRoomClosed('说书人已关闭本房间')
   );
 }
 function closeStream() {
@@ -653,12 +654,38 @@ async function refreshView(silent) {
     applyViewIfChanged(j.view);
   } catch (e) {
     if (e.code === 'ST_AUTH') { showLogin(e.message); return; }
+    if (e.code === 'ROOM_CLOSED') { onRoomClosed(e.message || '房间已关闭'); return; }
     if (!silent && Date.now() - state.lastRefreshToast > 6000) {
       state.lastRefreshToast = Date.now();
       toast('房间连接失败：' + e.message);
     }
   }
 }
+// 房间被关闭（本页点关闭 / 其他端关闭 / 服务端重启清理）：断开连接并回到开局大厅
+function onRoomClosed(msg) {
+  const was = state.gameId;
+  closeStream();
+  if (was) ['ct_st_dm', 'ct_st_read_' + was, 'ct_st_alerts_' + was].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
+  state.gameId = ''; state.stKey = ''; state.view = null; state.viewSig = '';
+  state.dmPlayer = ''; state.dmSig = ''; state.dmThreadsSig = ''; state.statusSig = ''; state.sheetSig = '';
+  state.turnSig = ''; state.skillFeedSig = ''; state.pdirSig = ''; state.alertsSig = ''; state.tlSig = ''; state.suggestText = '';
+  if (!EMBED && !SOLO) { try { localStorage.removeItem('ct_st_game'); localStorage.removeItem('ct_st_key'); } catch (e) {} }
+  try { hideSuggestion(); } catch (e) {}
+  showScreen('lobby');
+  toast(msg || '房间已关闭');
+}
+async function closeRoomNow() {
+  if (!state.gameId || !state.stKey) return;
+  if (!confirm('一键关闭房间？所有玩家会立刻断开，房间号与加入链接都会失效，无法恢复。')) return;
+  try {
+    await api(`/api/games/${state.gameId}/close`, 'POST', { stKey: state.stKey });
+    onRoomClosed('房间已关闭，所有玩家已断开');
+  } catch (e) {
+    if (e.code === 'ROOM_CLOSED') onRoomClosed(e.message); else toast(e.message);
+  }
+}
+if ($('deskClose')) $('deskClose').onclick = closeRoomNow;
+if ($('waitClose')) $('waitClose').onclick = closeRoomNow;
 
 /* ---------------- 说书人：左上角悬浮按钮（当前轮次 / 玩家消息红点） ---------------- */
 function jumpToTurn() {
@@ -736,6 +763,7 @@ function renderDesk() {
   renderActions();
   renderNightInfo();
   renderGrimoireTable();
+  renderTimeline();
   renderDM();
   renderApprovals();
   renderMorePage();
@@ -748,6 +776,24 @@ function renderDesk() {
   updateBadges();
 }
 
+function renderTimeline(force = false) {
+  const view = state.view, box = $('timelineBox');
+  if (!box) return;
+  const tl = view.timeline || { groups: [], total: 0 };
+  const sig = JSON.stringify([view.id, view.round, tl.total, (tl.groups || []).map(g => g.title + ':' + g.items.length + ':' + (g.items[g.items.length - 1]?.line || '')).join('|')]);
+  if (!force && state.tlSig === sig) return;
+  state.tlSig = sig;
+  const c = $('timelineCount'); if (c) c.textContent = `${tl.total || 0} 条`;
+  const groups = (tl.groups || []).slice().reverse();
+  if (!groups.length) {
+    box.innerHTML = '<div class="tl-empty">本局还没有流程记录；开局、夜晚行动、技能结果、提名/投票/处决都会按「第几夜 / 第几天」自动记录在这里。</div>';
+    return;
+  }
+  box.innerHTML = groups.map(g => `<div class="tl-group ${g.phase === 'night' ? 'night' : 'day'}">
+      <div class="tl-title">${g.phase === 'night' ? '🌙 ' : '☀ '}${esc(g.title)}</div>
+      ${(g.items || []).map(it => `<div class="tl-item ${it.secret ? 'secret' : ''}">${it.at ? `<small>${fmtTime(it.at)}</small>` : ''}${esc(it.line)}</div>`).join('')}
+    </div>`).join('');
+}
 function renderRoundTable() {
   const view = state.view, box = $('roundTable');
   if (!box) return;

@@ -44,7 +44,9 @@ async function api(path, method = 'GET', body) {
   const headers = { 'Content-Type': 'application/json' };
   const s = stSession();
   if (s) headers['x-st-session'] = s;
-  const r = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  let r;
+  try { r = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined }); }
+  catch (e) { const err = new Error('无法连接服务器，请检查局域网连接'); err.code = 'NETWORK'; throw err; }
   let j;
   try { j = await r.json(); } catch (e) { throw new Error('服务无响应（HTTP ' + r.status + '）'); }
   if (!j.ok) {
@@ -145,6 +147,47 @@ function connectStream(path, onView, onStatus) {
   return { close() { closed = true; if (es) { try { es.close(); } catch (e) {} es = null; } } };
 }
 
+// WebSocket 实时广播：一条连接收全房间推送（服务端一发多），不受浏览器同域 6 条 HTTP 连接限制；
+// 断线自动重连；收到 {type:'closed'} 说明说书人关闭了房间，调用 onClosed 后不再重连。
+function connectWS(path, onView, onStatus, onClosed) {
+  if (typeof WebSocket === 'undefined') return { close() {}, send() {} };
+  let ws = null, closed = false, retry = null, tries = 0;
+  const schedule = () => {
+    if (closed) return;
+    clearTimeout(retry);
+    retry = setTimeout(open, Math.min(5000, 700 + tries * 600));
+    tries++;
+  };
+  const open = () => {
+    if (closed) return;
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    try { ws = new WebSocket(`${proto}://${location.host}${path}`); } catch (e) { schedule(); return; }
+    ws.onopen = () => { tries = 0; if (onStatus) onStatus(true); };
+    ws.onmessage = ev => {
+      let d = null;
+      try { d = JSON.parse(ev.data); } catch (e) { return; }
+      if (!d) return;
+      if (d.type === 'view' && d.view) { try { onView(d.view); } catch (e) {} }
+      else if (d.type === 'closed') {
+        closed = true;
+        try { ws.close(); } catch (e) {}
+        if (onClosed) onClosed(d);
+      }
+    };
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      if (onStatus) onStatus(false);
+      ws = null;
+      if (!closed) schedule();
+    };
+  };
+  open();
+  return {
+    close() { closed = true; clearTimeout(retry); if (ws) { try { ws.close(); } catch (e) {} ws = null; } },
+    send(obj) { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); } catch (e) {} }
+  };
+}
+
 // 视图签名：视图内容没变就不重复重绘（避免轮询/重复推送造成闪烁或打断输入）
 function viewSignature(view) {
   if (!view) return '';
@@ -185,3 +228,28 @@ function startAutoRefresh(run, opts = {}) {
     }
   };
 }
+
+// ---------------- 前端报错日志上报（写入 data/logs/error.log，方便排查页面异常） ----------------
+(function () {
+  if (typeof window === 'undefined' || !window.addEventListener) return;
+  const sent = {};
+  const report = (message, stack) => {
+    try {
+      const msg = String(message || '').slice(0, 300);
+      const key = msg + '|' + String(location.pathname);
+      const now = Date.now();
+      if (sent[key] && now - sent[key] < 8000) return; // 同一个报错 8 秒内不重复刷屏
+      sent[key] = now;
+      const body = JSON.stringify({
+        page: location.pathname + location.search, message: msg,
+        stack: String(stack || '').slice(0, 1200), at: new Date().toISOString(),
+        ua: (navigator.userAgent || '').slice(0, 160)
+      });
+      if (navigator.sendBeacon) navigator.sendBeacon('/api/client-error', new Blob([body], { type: 'application/json' }));
+      else fetch('/api/client-error', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+    } catch (e) {}
+  };
+  window.addEventListener('error', e => { if (e && (e.message || e.error)) report(e.message || String(e.error), e.error && e.error.stack); });
+  window.addEventListener('unhandledrejection', e => { const r = e && e.reason; report((r && r.message) || String(r || 'unhandledrejection'), r && r.stack); });
+  window.__ctReportError = report;
+})();

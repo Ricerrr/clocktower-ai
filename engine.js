@@ -6,23 +6,89 @@ const crypto = require('crypto');
 
 const SCRIPTS_DIR = path.join(__dirname, 'scripts');
 const KNOWLEDGE_DIR = path.join(__dirname, 'knowledge');
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.BOTC_DATA_DIR || path.join(__dirname, 'data');
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 const GAMES_FILE = path.join(DATA_DIR, 'games.json');
+const ERR_LOG_FILE = path.join(DATA_DIR, 'logs', 'error.log');
+try { if (!fs.existsSync(path.dirname(ERR_LOG_FILE))) fs.mkdirSync(path.dirname(ERR_LOG_FILE), { recursive: true }); } catch (e) {}
+function logEngineError(scope, e, extra = {}) {
+  const line = JSON.stringify({ at: new Date().toISOString(), kind: 'error', scope, message: e && e.message ? e.message : String(e), stack: e && e.stack ? e.stack : '', ...extra });
+  try { console.error('[engine]', scope, line); } catch (_) {}
+  try { fs.appendFile(ERR_LOG_FILE, line + '\n', 'utf8', () => {}); } catch (_) {}
+}
 
 const games = new Map();
+const scriptCache = new Map();
+const KEEP_GAMES = 60; // 只保留最近 60 个房间：避免长期测试积累几百个旧房间导致每次存档几 MB、同步阻塞事件循环
+function cachedScript(id) {
+  if (!scriptCache.has(id)) {
+    try { scriptCache.set(id, getScript(id)); } catch (e) { scriptCache.set(id, null); }
+  }
+  return scriptCache.get(id);
+}
 function loadGames() {
   if (!fs.existsSync(GAMES_FILE)) return;
   try {
     const obj = JSON.parse(fs.readFileSync(GAMES_FILE, 'utf8'));
-    for (const [k, v] of Object.entries(obj)) games.set(k, v);
-  } catch (e) { console.error('loadGames failed', e.message); }
+    const list = Object.values(obj || {}).filter(v => v && v.id)
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, KEEP_GAMES);
+    for (const v of list) {
+      if (!v.script || !v.script.characters) { const sc = cachedScript(v.scriptId); if (sc) v.script = sc; }
+      if (!v.script || !v.script.characters) continue; // 剧本已丢失的旧房间丢弃，避免坏数据卡死启动
+      if (!Array.isArray(v.skillEvents)) v.skillEvents = [];
+      if (!v.messages) v.messages = { public: [], evil: [], private: {} };
+      if (!v.messages.public) v.messages.public = [];
+      if (!v.messages.evil) v.messages.evil = [];
+      if (!v.messages.private) v.messages.private = {};
+      games.set(v.id, v);
+    }
+  } catch (e) { logEngineError('engine.loadGames', e); }
 }
-function saveGames() {
+function gameForSave(g) {
+  // 落盘时去掉整份剧本（按 scriptId 重读即可）并裁剪超长历史，文件更小、写入更快
+  const { script, log, ...rest } = g;
+  if (Array.isArray(log)) rest.log = log.slice(-400);
+  return rest;
+}
+function snapshotGames() {
   const obj = {};
-  for (const [k, v] of games.entries()) obj[k] = v;
-  fs.writeFileSync(GAMES_FILE, JSON.stringify(obj, null, 2), 'utf8');
+  for (const [k, v] of games.entries()) obj[k] = gameForSave(v);
+  return obj;
 }
+let saveTimer = null, saveDirty = false, saveWriting = false;
+// 防抖 + 异步落盘：一次操作里多次调用 saveGames 只会在约 90ms 后合并写一次，且不阻塞请求事件循环
+function saveGames() {
+  saveDirty = true;
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => { saveTimer = null; flushGamesAsync(); }, 90);
+  if (saveTimer.unref) saveTimer.unref();
+}
+async function flushGamesAsync() {
+  if (!saveDirty) return;
+  if (saveWriting) { saveGames(); return; }
+  saveDirty = false; saveWriting = true;
+  const tmp = GAMES_FILE + '.tmp';
+  try {
+    await fs.promises.writeFile(tmp, JSON.stringify(snapshotGames()), 'utf8');
+    await fs.promises.rename(tmp, GAMES_FILE);
+  } catch (e) {
+    logEngineError('engine.persist', e);
+  } finally {
+    saveWriting = false;
+    if (saveDirty && !saveTimer) saveGames();
+  }
+}
+function flushGamesSync() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  if (!saveDirty) return;
+  saveDirty = false;
+  const tmp = GAMES_FILE + '.tmp';
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(snapshotGames()), 'utf8');
+    fs.renameSync(tmp, GAMES_FILE);
+  } catch (e) { logEngineError('engine.flushSync', e); }
+}
+process.on('exit', () => { try { flushGamesSync(); } catch (e) {} });
 loadGames();
 
 // ---------------- 剧本加载与校验 ----------------
@@ -102,15 +168,19 @@ const seatNeighbors = (g, p) => {
   if (i < 0 || alive.length < 2) return [];
   return [alive[(i - 1 + alive.length) % alive.length], alive[(i + 1) % alive.length]];
 };
+const MAX_THREAD_MSGS = 600; // 单个公开/私信/邪恶频道最多保留的消息条数，防止长局视图无限膨胀
 function pushPublic(g, text, kind = 'system', extra = {}) {
   g.messages.public.push({ id: 'm' + Date.now() + rand(99999), at: Date.now(), kind, text, ...extra });
+  if (g.messages.public.length > MAX_THREAD_MSGS) g.messages.public.splice(0, g.messages.public.length - MAX_THREAD_MSGS);
 }
 function pushPrivate(g, playerId, text, kind = 'whisper', extra = {}) {
   if (!g.messages.private[playerId]) g.messages.private[playerId] = [];
   g.messages.private[playerId].push({ at: Date.now(), kind, text, ...extra });
+  if (g.messages.private[playerId].length > MAX_THREAD_MSGS) g.messages.private[playerId].splice(0, g.messages.private[playerId].length - MAX_THREAD_MSGS);
 }
 function pushEvil(g, playerId, text) {
   g.messages.evil.push({ at: Date.now(), playerId, name: g.players.find(p => p.id === playerId)?.name || '系统', text });
+  if (g.messages.evil.length > MAX_THREAD_MSGS) g.messages.evil.splice(0, g.messages.evil.length - MAX_THREAD_MSGS);
 }
 function broadcastStatus(g, text, kind = 'system') { pushPublic(g, text, kind); }
 // 中毒/醉酒的「一致性假信息账本」：同一玩家同一能力维度只生成一次假信息，整局复用
@@ -194,34 +264,41 @@ function combinationScore(chosen, script, n) {
   const evil = chars.filter(c => c.alignment === 'evil');
   if (!evil.some(c => funcsOf(c).some(f => ['扰乱','中毒','进攻','信息误导','疯狂','阵营转变'].includes(f))))
     { s -= 4; warnings.push('邪恶阵营缺少扰乱/进攻位，建议替换一名爪牙'); }
-  return { score: s + Math.random() * 3, warnings };
+  return { score: s + Math.random() * 9, warnings };
 }
 
 function assignRoles(players, script, options = {}) {
   const locked = options.locked || [];
   const excluded = options.excluded || [];
-  // 先按配牌规律挑选最均衡的角色组合
-  let pool = null;
-  for (let i = 0; i < 50; i++) {
+  const avoid = options.avoid || {}; // 上一局各玩家拿过的角色：本局尽量换人换角色，避免总固定几个人
+  // 先按配牌规律挑选角色组合：60 次采样后在前 6 个高分组合里随机抽一个，保证既均衡又不总是一套阵容
+  const cands = [];
+  for (let i = 0; i < 60; i++) {
     try {
       const cand = buildCharacterPool(script, players.length, locked, excluded);
       const ev = combinationScore(cand.chosen, script, players.length);
-      if (!pool || ev.score > pool.ev.score) pool = { ...cand, ev };
-    } catch (e) { if (!pool) throw e; }
+      cands.push({ ...cand, ev });
+    } catch (e) { if (!cands.length) throw e; }
+  }
+  let pool = null;
+  if (cands.length) {
+    cands.sort((a, b) => b.ev.score - a.ev.score);
+    pool = pick(cands.slice(0, Math.min(6, cands.length)));
   }
   if (!pool) pool = { ...buildCharacterPool(script, players.length, locked, excluded), ev: { score: 0, warnings: [] } };
   const { chosen, target, ev } = pool;
-  // 再做玩家画像匹配：随机采样 + 本地交换优化
+  // 再做玩家画像匹配：随机采样 + 本地交换优化（同角色连续出现会大幅扣分）
+  const fit = (p, cid) => scoreMatch(p, script.characters[cid]) + (avoid[p.id] && avoid[p.id] === cid ? -100 : 0);
   let best = null;
-  for (let iter = 0; iter < 60; iter++) {
+  for (let iter = 0; iter < 70; iter++) {
     const order = shuffle(chosen);
     const assign = players.map((p, i) => ({ p, c: order[i] }));
-    let total = assign.reduce((acc, x) => acc + scoreMatch(x.p, script.characters[x.c]) + Math.random() * 2, 0);
-    for (let pass = 0; pass < 12; pass++) {
+    let total = assign.reduce((acc, x) => acc + fit(x.p, x.c) + Math.random() * 3, 0);
+    for (let pass = 0; pass < 14; pass++) {
       const i = rand(players.length), j = rand(players.length);
       if (i === j) continue;
-      const before = scoreMatch(assign[i].p, script.characters[assign[i].c]) + scoreMatch(assign[j].p, script.characters[assign[j].c]);
-      const after = scoreMatch(assign[i].p, script.characters[assign[j].c]) + scoreMatch(assign[j].p, script.characters[assign[i].c]);
+      const before = fit(assign[i].p, assign[i].c) + fit(assign[j].p, assign[j].c);
+      const after = fit(assign[i].p, assign[j].c) + fit(assign[j].p, assign[i].c);
       if (after > before) { [assign[i].c, assign[j].c] = [assign[j].c, assign[i].c]; total += after - before; }
     }
     if (!best || total > best.total) best = { total, assign };
@@ -607,7 +684,7 @@ function record(g, type, data = {}) {
     tag: data.tag || '', text: String(data.text || ''), secret: !!data.secret
   };
   rec.entries.push(entry);
-  if (rec.entries.length > 3000) rec.entries.splice(0, rec.entries.length - 3000);
+  if (rec.entries.length > 1200) rec.entries.splice(0, rec.entries.length - 1200);
   return entry;
 }
 function recordBy(g, p, type, data = {}) {
@@ -918,10 +995,12 @@ function resetRoundRuntime(g, label) {
 function dealRound(g, { firstRound = false } = {}) {
   const script = g.script;
   const roster = g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({ id: p.id, name: p.name, seat: p.seat, profile: p.profile }));
-  const assign = assignRoles(roster, script, { locked: g.settings?.locked, excluded: g.settings?.excluded });
+  const assign = assignRoles(roster, script, { locked: g.settings?.locked, excluded: g.settings?.excluded, avoid: g.lastRoles || {} });
   g.assignmentReport = assign.report;
+  g.lastRoles = {};
   for (const p of g.players) {
     p.roleId = assign.assignment[p.id];
+    g.lastRoles[p.id] = p.roleId;
     p.displayedRoleId = null; p.alive = true; p.poisoned = false; p.drunk = false; p.protected = false;
     p.ghostVote = true; p.abilityUsed = false; p.masterId = null; p.demonRedeemed = false;
     p.promotedFrom = null; p.turnsDemon = false; p.statuses = [];
@@ -1151,8 +1230,9 @@ function executeNightStep(g) {
     g.night.stepIndex++; return { label: step.label, done: true };
   }
   if (s === 'washerwoman') {
-    const towns = shuffle(g.players.filter(p => charOf(g, p).type === 'townsfolk'));
-    const others = shuffle(g.players.filter(p => p.id !== towns[0]?.id));
+    const pool = g.players.filter(p => p.id !== actor.id);
+    const towns = shuffle(pool.filter(p => charOf(g, p).type === 'townsfolk'));
+    const others = shuffle(pool.filter(p => p.id !== towns[0]?.id));
     if (towns[0] && others[0]) {
       const truth = `【首夜·洗衣妇】${towns[0].name}(${towns[0].seat}号) 与 ${others[0].name}(${others[0].seat}号) 中，有一位是【${charOf(g, towns[0]).name}】。`;
       const lieRole = misinfo(g, actor, 'washerwoman', () => {
@@ -1168,8 +1248,9 @@ function executeNightStep(g) {
     g.night.stepIndex++; return { label: step.label, done: true };
   }
   if (s === 'librarian') {
-    const outs = shuffle(g.players.filter(p => charOf(g, p).type === 'outsider'));
-    const others = shuffle(g.players.filter(p => p.id !== outs[0]?.id));
+    const pool = g.players.filter(p => p.id !== actor.id);
+    const outs = shuffle(pool.filter(p => charOf(g, p).type === 'outsider'));
+    const others = shuffle(pool.filter(p => p.id !== outs[0]?.id));
     const st = statusCheck(g, actor);
     let msg;
     if (!outs[0]) msg = '【首夜·图书管理员】本局没有外来者。';
@@ -1182,8 +1263,9 @@ function executeNightStep(g) {
     g.night.stepIndex++; return { label: step.label, done: true };
   }
   if (s === 'investigator') {
-    const mins = shuffle(g.players.filter(p => charOf(g, p).type === 'minion'));
-    const others = shuffle(g.players.filter(p => p.id !== mins[0]?.id));
+    const pool = g.players.filter(p => p.id !== actor.id);
+    const mins = shuffle(pool.filter(p => charOf(g, p).type === 'minion'));
+    const others = shuffle(pool.filter(p => p.id !== mins[0]?.id));
     if (mins[0] && others[0]) {
       const text = `【首夜·调查员】${mins[0].name}(${mins[0].seat}号) 与 ${others[0].name}(${others[0].seat}号) 中，有一位是爪牙【${charOf(g, mins[0]).name}】。`;
       const st = statusCheck(g, actor);
@@ -1892,7 +1974,7 @@ function getPlayerView(g, playerId) {
     pendingAsk: (g.approvals || []).some(a => a.playerId === playerId && a.status === 'pending'),
     reviewMode: g.settings.reviewMode,
     night: { awaiting: g.night.awaiting && g.night.awaiting.playerId === playerId ? g.night.awaiting : null,
-      stepLabel: g.night.steps[g.night.stepIndex]?.label || '' },
+      stepLabel: g.night.steps[g.night.stepIndex]?.label || (g.night.steps.length && g.night.stepIndex >= g.night.steps.length ? '等待说书人进入黎明' : '准备中') },
     dayState: {
       mode: g.dayState.mode, speechIndex: g.dayState.speechIndex,
       speechEndsAt: g.dayState.speechEndsAt,
@@ -1918,6 +2000,38 @@ function getPlayerView(g, playerId) {
   };
   return view;
 }
+// ---------------- 本局总流程（说书人端完整时间线） ----------------
+function cleanTlText(t) { return String(t || '').replace(/\s+/g, ' ').trim(); }
+function gameTimeline(g) {
+  const entries = ensureRecord(g).entries.slice(-500);
+  const groups = [];
+  const map = new Map();
+  const withActor = (e, text) => (e.actorName && !text.includes(e.actorName) ? `${e.actorName}：${text}` : text);
+  for (const e of entries) {
+    const phase = e.phase === 'night' ? 'night' : 'day';
+    const key = `${e.day}|${phase}`;
+    let grp = map.get(key);
+    if (!grp) {
+      grp = { key, day: e.day, phase, title: `第 ${e.day} ${phase === 'night' ? '夜' : '天'}`, items: [] };
+      map.set(key, grp); groups.push(grp);
+    }
+    const raw = cleanTlText(e.text);
+    let line = raw;
+    if (e.type === 'info') line = `${e.actorName ? e.actorName + ' 获得信息：' : ''}${raw}`;
+    else if (e.type === 'night_action') line = /^邪恶阵营互认/.test(raw) ? raw : withActor(e, raw);
+    else if (['nomination', 'vote_result', 'execution', 'public_ability', 'role_change', 'seats'].includes(e.type)) line = withActor(e, raw);
+    if (line.length > 170) line = line.slice(0, 170) + '…';
+    grp.items.push({ at: e.at, type: e.type, line, secret: !!e.secret });
+  }
+  return { groups: groups.slice(-14), total: entries.length, updatedAt: Date.now() };
+}
+// 一键关闭房间：从内存与存档移除，房间号/加入链接立即失效
+function closeRoom(g) {
+  if (!g) return false;
+  games.delete(g.id);
+  saveGames();
+  return true;
+}
 function getStorytellerView(g) {
   tickGame(g);
   if (g.phase === 'waiting') {
@@ -1939,7 +2053,8 @@ function getStorytellerView(g) {
       evilChatOpen: false, evilChatVisible: null, publicMessages: g.messages.public,
       record: { entries: [], total: 0 }, night: { stepIndex: 0, steps: [], awaiting: null, events: [] },
       dayState: g.dayState, privateThreads: [], storytellerCards: [], misinfoCount: 0, skillEvents: [],
-      derived: g.derived || null, settings: g.settings, log: g.log || []
+      derived: g.derived || null, settings: g.settings, log: g.log || [],
+      timeline: { groups: [], total: 0, updatedAt: Date.now() }
     };
   }
   return {
@@ -1976,6 +2091,7 @@ function getStorytellerView(g) {
     })),
     evilChatVisible: g.settings.stCanViewEvilChat ? g.messages.evil : null,
     skillEvents: (g.skillEvents || []).slice(-20),
+    timeline: gameTimeline(g),
     settings: g.settings,
     log: g.log
   };
@@ -2285,5 +2401,6 @@ module.exports = {
   // 本轮新增：实时状态栏 / 本场记录 / 预计算派生字段 / 本地技能结算 / AI 快照 / 同房间继续
   STATUS_LABEL, addStatus, removeStatus, statusCheck, statusListOf, syncStatusFlags,
   record, getRecord, recomputeDerived, LOCAL_SKILLS, localSkillOf, answerSkillQuery, deliverSkillInfo,
-  answerRecordQuery, getAiSnapshot, continueGame, deliverPlayerAnswer, stateSig
+  answerRecordQuery, getAiSnapshot, continueGame, deliverPlayerAnswer, stateSig,
+  closeRoom, gameTimeline, flushGamesSync, persistNow: flushGamesSync
 };

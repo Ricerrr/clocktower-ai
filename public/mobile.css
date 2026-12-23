@@ -348,3 +348,16 @@ body.m-body .btn{min-height:36px}
 .turn-float.min{padding:7px 10px}
 .turn-float.min .tf-role,.turn-float.min .tf-todo,.turn-float.min .tf-cd{display:none}
 .tf-min{flex:none!important;min-height:26px!important;padding:2px 7px!important;font-size:10px!important}
+
+/* ===== 本局总流程（说书人端时间线） / 关闭房间按钮 ===== */
+.timeline{display:flex;flex-direction:column;gap:9px;max-height:380px;overflow-y:auto}
+.tl-group{border-left:2px solid var(--border);padding:0 0 2px 9px}
+.tl-group.night{border-left-color:var(--good)}
+.tl-group.day{border-left-color:var(--gold)}
+.tl-title{font-size:12px;font-weight:700;color:var(--gold);margin-bottom:3px}
+.tl-group.night .tl-title{color:var(--good)}
+.tl-item{font-size:11.5px;line-height:1.55;color:var(--text);word-break:break-word;padding:1px 0}
+.tl-item small{font-size:9px;color:var(--muted);margin-right:5px;font-family:ui-monospace,Consolas,monospace}
+.tl-item.secret{color:#d9b98a}
+.tl-empty{font-size:11px;color:var(--muted);line-height:1.5}
+.m-top .mt-right .btn-danger{min-height:28px!important;font-size:11px!important;padding:3px 8px!important;white-space:nowrap;flex:none}
