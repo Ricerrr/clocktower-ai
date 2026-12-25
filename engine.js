@@ -19,7 +19,6 @@ function logEngineError(scope, e, extra = {}) {
 
 const games = new Map();
 const scriptCache = new Map();
-const KEEP_GAMES = 60; // 只保留最近 60 个房间：避免长期测试积累几百个旧房间导致每次存档几 MB、同步阻塞事件循环
 function cachedScript(id) {
   if (!scriptCache.has(id)) {
     try { scriptCache.set(id, getScript(id)); } catch (e) { scriptCache.set(id, null); }
@@ -31,7 +30,7 @@ function loadGames() {
   try {
     const obj = JSON.parse(fs.readFileSync(GAMES_FILE, 'utf8'));
     const list = Object.values(obj || {}).filter(v => v && v.id)
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, KEEP_GAMES);
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     for (const v of list) {
       if (!v.script || !v.script.characters) { const sc = cachedScript(v.scriptId); if (sc) v.script = sc; }
       if (!v.script || !v.script.characters) continue; // 剧本已丢失的旧房间丢弃，避免坏数据卡死启动
@@ -497,7 +496,7 @@ function joinRoom(g, { name, pin, token } = {}) {
   }
   if (g.phase !== 'waiting') throw new Error('对局已开始，无法新加入；请用入座时的「名字 + 密码」登录自己的座位');
   if (!/^\d{4,8}$/.test(pinStr)) throw new Error('请设置 4-8 位数字密码（保护你的座位，换手机登录也要用）');
-  const cap = g.waiting?.capacity || g.script.maxPlayers;
+  const cap = g.director?.humans || g.waiting?.capacity || g.script.maxPlayers;
   if (g.players.length >= cap) throw new Error(`房间已满（最多 ${cap} 人）`);
   // 自动坐进最小的空位，之后说书人可以按现实圆桌重新排序/备注
   const taken = new Set(g.players.map(p => p.seat));
@@ -585,7 +584,7 @@ function startGame(g) {
   g.waiting = null;
   resetRoundRuntime(g, `开局：${g.script.name}，${n}人，配角完成`);
   dealRound(g);
-  pushPublic(g, `【${g.script.name} · ${n}人局】夜幕降临，请所有人闭眼。说书人开始依序主持首夜。`, 'system');
+  if(!g.director)pushPublic(g,'【'+g.script.name+' · '+n+'人局】夜幕降临，请所有人闭眼。','system');
   beginNight(g, true);
   saveGames();
   return g;
@@ -608,7 +607,7 @@ function beginNight(g, isFirst = false) {
     nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
     onBlock: null, tieFloor: null };
   record(g, 'night_start', { text: `第 ${g.day} 夜开始` });
-  broadcastStatus(g, `【第 ${g.day} 夜】所有人闭眼，夜晚顺序：${g.night.steps.map(s => s.label).join(' → ')}`, 'night');
+  broadcastStatus(g, g.director ? `【第 ${g.day} 夜】请闭眼。留意私信，只在收到提示时行动。` : `【第 ${g.day} 夜】所有人闭眼，夜晚顺序：${g.night.steps.map(s => s.label).join(' → ')}`, 'night');
 }
 
 // ---------------- 信息判定辅助 ----------------
@@ -1003,7 +1002,10 @@ function resetRoundRuntime(g, label) {
 function dealRound(g, { firstRound = false } = {}) {
   const script = g.script;
   const roster = g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({ id: p.id, name: p.name, seat: p.seat, profile: p.profile }));
-  const assign = assignRoles(roster, script, { locked: g.settings?.locked, excluded: g.settings?.excluded, avoid: g.lastRoles || {} });
+  const planned=require('./dealer').take(g);
+  g.dealInfo=planned?.info||null;
+  g.dealSource=planned?.source||'本地规则';
+  const assign = planned?.deal || assignRoles(roster, script, { locked: g.settings?.locked, excluded: g.settings?.excluded, avoid: g.lastRoles || {} });
   g.assignmentReport = assign.report;
   g.lastRoles = {};
   for (const p of g.players) {
@@ -1011,14 +1013,14 @@ function dealRound(g, { firstRound = false } = {}) {
     g.lastRoles[p.id] = p.roleId;
     p.displayedRoleId = null; p.alive = true; p.poisoned = false; p.drunk = false; p.protected = false;
     p.ghostVote = true; p.abilityUsed = false; p.masterId = null; p.demonRedeemed = false;
-    p.promotedFrom = null; p.turnsDemon = false; p.statuses = [];
+    p.slayerDeclared=false; p.promotedFrom = null; p.turnsDemon = false; p.statuses = [];
   }
   if (assign.drunkBluff) {
     const drunk = g.players.find(p => p.roleId === 'drunk');
     if (drunk) { drunk.displayedRoleId = assign.drunkBluff; addStatus(g, drunk, 'drunk', { source: 'drunk', permanent: true, day: 0, phase: 'night' }); }
   }
   const goodPlayers = g.players.filter(p => charOf(g, p).alignment === 'good');
-  g.fortuneTellerRedHerring = goodPlayers.length ? pick(goodPlayers).id : null;
+  g.fortuneTellerRedHerring = g.dealInfo?.red || (goodPlayers.length ? pick(goodPlayers).id : null);
   recomputeDerived(g);
   const roundLabel = g.roundNo > 1 ? `第 ${g.roundNo} 局 · ` : '';
   for (const p of g.players) {
@@ -1192,7 +1194,7 @@ function executeNightStep(g) {
     const card = buildGuideCard(g, step);
     if (!g.storytellerCards) g.storytellerCards = [];
     g.storytellerCards.push(card);
-    pushPublic(g, `【说书人】按夜序进行：${step.label}`, 'system');
+    if(!g.director)pushPublic(g, `【说书人】按夜序进行：${step.label}`, 'system');
     g.night.stepIndex++;
     return { label: step.label, card, done: true };
   }
@@ -1213,6 +1215,9 @@ function executeNightStep(g) {
     g.night.stepIndex++; return { skipped: true, label: step.label };
   }
   // 公共能力不依赖角色的特殊步骤单独判断
+  if(g.director&&g.players.length<7&&['minion_group','imp_info'].includes(s)){
+    g.night.stepIndex++;return {skipped:true};
+  }
   if (s === 'minion_group') {
     const evil = g.players.filter(p => charOf(g, p).alignment === 'evil');
     const demon = evil.find(p => charOf(g, p).type === 'demon');
@@ -1232,7 +1237,7 @@ function executeNightStep(g) {
     const notInPlay = Object.entries(g.script.characters)
       .filter(([id, c]) => c.alignment === 'good' && !g.players.some(p => p.roleId === id))
       .map(([, c]) => c.name);
-    const infoText = `【首夜·恶魔情报】不在场的善良角色：${shuffle(notInPlay).slice(0, 3).join('、')}`;
+    const infoText = `【首夜·恶魔情报】不在场的善良角色：${(g.dealInfo?.bluffs?.length===3?g.dealInfo.bluffs:shuffle(notInPlay).slice(0,3)).join('、')}`;
     pushPrivate(g, actor.id, infoText, 'night');
     recordBy(g, actor, 'info', { tag: 'imp_info', text: infoText, secret: true });
     g.night.stepIndex++; return { label: step.label, done: true };
@@ -1240,14 +1245,18 @@ function executeNightStep(g) {
   if (s === 'washerwoman') {
     const pool = g.players.filter(p => p.id !== actor.id);
     const towns = shuffle(pool.filter(p => charOf(g, p).type === 'townsfolk'));
+    const pair=g.dealInfo?.pairs?.[s];
+    if(pair)towns.sort((a,b)=>Number(b.id===pair[0])-Number(a.id===pair[0]));
     const others = shuffle(pool.filter(p => p.id !== towns[0]?.id));
+    if(pair)others.sort((a,b)=>Number(b.id===pair[1])-Number(a.id===pair[1]));
+    const [first,second]=shuffle([towns[0],others[0]]);
     if (towns[0] && others[0]) {
-      const truth = `【首夜·洗衣妇】${towns[0].name}(${towns[0].seat}号) 与 ${others[0].name}(${others[0].seat}号) 中，有一位是【${charOf(g, towns[0]).name}】。`;
+      const truth = `【首夜·洗衣妇】${first.name}(${first.seat}号) 与 ${second.name}(${second.seat}号) 中，有一位是【${charOf(g, towns[0]).name}】。`;
       const lieRole = misinfo(g, actor, 'washerwoman', () => {
         const wrong = Object.values(g.script.characters).filter(c => c.type === 'townsfolk' && c.name !== charOf(g, towns[0]).name);
         return pick(wrong).name;
       });
-      const lie = `【首夜·洗衣妇】${towns[0].name}(${towns[0].seat}号) 与 ${others[0].name}(${others[0].seat}号) 中，有一位是【${lieRole}】。`;
+      const lie = `【首夜·洗衣妇】${first.name}(${first.seat}号) 与 ${second.name}(${second.seat}号) 中，有一位是【${lieRole}】。`;
       const st = statusCheck(g, actor); // 交付瞬间状态判定
       const msg = st.incapacitated ? lie : truth;
       pushPrivate(g, actor.id, msg, 'night');
@@ -1258,12 +1267,16 @@ function executeNightStep(g) {
   if (s === 'librarian') {
     const pool = g.players.filter(p => p.id !== actor.id);
     const outs = shuffle(pool.filter(p => charOf(g, p).type === 'outsider'));
+    const pair=g.dealInfo?.pairs?.[s];
+    if(pair)outs.sort((a,b)=>Number(b.id===pair[0])-Number(a.id===pair[0]));
     const others = shuffle(pool.filter(p => p.id !== outs[0]?.id));
+    if(pair)others.sort((a,b)=>Number(b.id===pair[1])-Number(a.id===pair[1]));
+    const [first,second]=shuffle([outs[0],others[0]]);
     const st = statusCheck(g, actor);
     let msg;
     if (!outs[0]) msg = '【首夜·图书管理员】本局没有外来者。';
     else {
-      const text = `【首夜·图书管理员】${outs[0].name}(${outs[0].seat}号) 与 ${others[0].name}(${others[0].seat}号) 中，有一位是外来者【${charOf(g, outs[0]).name}】。`;
+      const text = `【首夜·图书管理员】${first.name}(${first.seat}号) 与 ${second.name}(${second.seat}号) 中，有一位是外来者【${charOf(g, outs[0]).name}】。`;
       msg = st.incapacitated ? '【首夜·图书管理员】本局没有外来者。' : text;
     }
     pushPrivate(g, actor.id, msg, 'night');
@@ -1273,9 +1286,13 @@ function executeNightStep(g) {
   if (s === 'investigator') {
     const pool = g.players.filter(p => p.id !== actor.id);
     const mins = shuffle(pool.filter(p => charOf(g, p).type === 'minion'));
+    const pair=g.dealInfo?.pairs?.[s];
+    if(pair)mins.sort((a,b)=>Number(b.id===pair[0])-Number(a.id===pair[0]));
     const others = shuffle(pool.filter(p => p.id !== mins[0]?.id));
+    if(pair)others.sort((a,b)=>Number(b.id===pair[1])-Number(a.id===pair[1]));
+    const [first,second]=shuffle([mins[0],others[0]]);
     if (mins[0] && others[0]) {
-      const text = `【首夜·调查员】${mins[0].name}(${mins[0].seat}号) 与 ${others[0].name}(${others[0].seat}号) 中，有一位是爪牙【${charOf(g, mins[0]).name}】。`;
+      const text = `【首夜·调查员】${first.name}(${first.seat}号) 与 ${second.name}(${second.seat}号) 中，有一位是爪牙【${charOf(g, mins[0]).name}】。`;
       const st = statusCheck(g, actor);
       const msg = st.incapacitated ? '【首夜·调查员】本局没有爪牙。' : text;
       pushPrivate(g, actor.id, msg, 'night');
@@ -1348,7 +1365,7 @@ function executeNightStep(g) {
     const rk = g.players.find(p => p.roleId === 'ravenkeeper');
     if (rk && !rk.alive && g.night.killedTonight.includes(rk.id) && !isIncapacitated(rk)) {
       setNightAwaiting(g, { step: s, label: step.label, playerId: rk.id,
-        prompt: '你在夜晚死去，请选择一名玩家得知其真实身份', options: targetOptions(), count: 1 });
+        prompt: '你在夜晚死去，请选一名玩家，我会告诉你其角色', options: targetOptions(), count: 1 });
       return { awaiting: rk.id, label: step.label };
     }
     g.night.stepIndex++; return { skipped: true, label: step.label };
@@ -1359,9 +1376,9 @@ function executeNightStep(g) {
     let opts = targetOptions();
     let pid = actor.id;
     if (s === 'poison') prompt = '选择一名玩家，使其中毒至下次入夜';
-    if (s === 'fortune_teller') { prompt = '选择两名玩家，得知其中是否有恶魔'; opts = opts.filter(o => o.id !== actor.id); }
+    if (s === 'fortune_teller') { prompt = '请选择两名不同的玩家，可选自己或死者。我会告诉你其中是否有恶魔'; opts=g.players.map(({id,name,seat})=>({id,name,seat})); }
     if (s === 'monk') { prompt = '选择除自己以外的一名玩家保护，今晚恶魔能力对他无效'; opts = opts.filter(o => o.id !== actor.id); }
-    if (s === 'imp_kill') prompt = '选择一名玩家杀死（选择自己将传给一名爪牙）';
+    if (s === 'imp_kill') prompt = '请选择今晚的攻击目标。若你以此方式自杀，可能有爪牙继任';
     if (s === 'scarlet_woman_kill') { prompt = '你已成为新恶魔，选择一名玩家杀死'; pid = actor.id; }
     if (s === 'butler') { prompt = '选择除自己以外的一名玩家作为主人'; opts = opts.filter(o => o.id !== actor.id); }
     setNightAwaiting(g, { step: s, label: step.label, playerId: pid, prompt, options: opts, count: s === 'fortune_teller' ? 2 : 1 });
@@ -1379,7 +1396,7 @@ function submitNightAction(g, playerId, targetIds) {
   const expect = a.count || 1;
   if (ids.length !== expect) throw new Error(`需选择 ${expect} 名玩家`);
   const targets = ids.map(id => g.players.find(p => p.id === id));
-  if (targets.some(t => !t || !t.alive)) throw new Error('目标必须是存活玩家');
+  if (targets.some(t => !t || (!t.alive && a.step!=="fortune_teller"))) throw new Error('目标必须是存活玩家');
   const actor = g.players.find(p => p.id === playerId);
   if ((a.step === 'monk' || a.step === 'butler') && targets[0].id === actor.id)
     throw new Error('该能力不能选择自己');
@@ -1393,7 +1410,7 @@ function submitNightAction(g, playerId, targetIds) {
     const evt = incap ? `投毒者选择了 ${targets[0].name}（能力未生效）` : `投毒者毒了 ${targets[0].name}`;
     g.night.events.push(evt);
     recordBy(g, actor, 'night_action', { targetId: targets[0].id, targetName: targets[0].name, text: evt, secret: true });
-    pushPrivate(g, actor.id, `【投毒者】你已对 ${targets[0].name}(${targets[0].seat}号) 下毒。`, 'night');
+    pushPrivate(g, actor.id, `【投毒者】已收到你的下毒目标：${targets[0].seat} 号。`, 'night');
     eventDetail = `选择 ${targets[0].seat}号 ${targets[0].name}${incap ? '（能力未生效）' : ''}`;
   } else if (a.step === 'fortune_teller') {
     const yes = targets.some(t => registersAsDemon(g, t)) || targets.some(t => t.id === g.fortuneTellerRedHerring);
@@ -1452,7 +1469,8 @@ function resolveDemonKill(g, demon, target) {
     killText = `${demon.name} 攻击 ${target.name}，士兵免疫，无人死亡`;
   } else if (target.roleId === 'mayor' && !isIncapacitated(target)) {
     // 镇长：夜晚将死时可改由另一名玩家代死（说书人可选择不触发；此处采用「有替代者则转移」策略）
-    const alt = g.players.filter(p => p.alive && p.id !== target.id && p.id !== demon.id);
+    const alt = g.players.filter(p => p.alive && p.id !== target.id && p.id !== demon.id &&
+      (!g.director || (p.id===g.director.redirect && !p.protected && p.roleId!=='soldier')));
     if (alt.length) {
       const sub = pick(alt);
       sub.alive = false; killed = sub;
@@ -1474,13 +1492,13 @@ function resolveDemonKill(g, demon, target) {
   if (demon.roleId === 'imp' && target.id === demon.id && killed) {
     const aliveMinions = g.players.filter(p => p.alive && charOf(g, p).type === 'minion' && !isIncapacitated(p));
     const sw = aliveMinions.find(p => p.roleId === 'scarlet_woman');
-    const minion = (sw && g.players.filter(p => p.alive).length >= 5) ? sw : aliveMinions[0];
+    const minion = (sw && g.players.filter(p => p.alive).length >= 4) ? sw : aliveMinions[0];
     if (minion) {
       minion.roleId = 'imp';
       minion.turnsDemon = true;
       pushPrivate(g, minion.id, '【小恶魔继任】原小恶魔自杀，你成为新的小恶魔！', 'night');
       pushPrivate(g, minion.id, `【你的角色】小恶魔（邪恶阵营）\n${g.script.characters.imp.ability}`, 'role');
-      broadcastStatus(g, '【说书人】镇上传来一声惊呼，邪恶的力量转移了……', 'system');
+
       recordBy(g, minion, 'role_change', { text: `${minion.name}（${minion.seat}号）继任成为新的小恶魔`, secret: true });
       recomputeDerived(g);
     }
@@ -1497,6 +1515,11 @@ function finishNight(g) {
   let summary;
   if (dead.length) summary = `【第 ${g.day} 夜 · 黎明】昨夜死亡：${dead.map(p => p.name + '(' + p.seat + '号)').join('、')}。死者角色不公开。`;
   else summary = `【第 ${g.day} 夜 · 黎明】昨夜是平安夜，无人死亡。`;
+  if(g.director){
+    const names=dead.slice().sort((a,b)=>a.seat-b.seat).map(p=>p.seat+' 号').join('、');
+    summary='【说书人 · 第 '+g.day+' 天】天亮了，请睁眼。'+(names?'昨夜，'+names+' 死亡。':'昨夜无人死亡。')+'场上还有 '+alive.length+' 人存活。';
+    if(dead.length)summary+='死者可以继续讨论，不能提名，还可投一次赞成票。';
+  }
   broadcastStatus(g, summary, 'dawn');
   // 只在黎明清除僧侣守护；中毒持续到下一个黄昏（入夜）才失效
   for (const p of g.players) {
@@ -1525,10 +1548,10 @@ function startSpeechPhase(g) {
   g.dayState.speechIndex = 0;
   g.dayState.speeches = [];
   g.dayState.freeEndsAt = null;
-  broadcastStatus(g, `【轮流发言】按照座号从 1 号位开始顺时针进行，每人限时 ${fmtMinutes(g.settings.speechSeconds || 120)}。`, 'speech');
+  broadcastStatus(g, `【轮流发言】按座号顺时针发言，每人限时 ${fmtMinutes(g.settings.speechSeconds || 120)}。`, 'speech');
   nextSpeech(g);
 }
-function fmtMinutes(sec) { const m = Math.round(sec / 6) / 10; return `${m} 分钟`; }
+function fmtMinutes(sec) { return sec%60?sec+' 秒':sec/60+' 分钟'; }
 function nextSpeech(g, now = Date.now()) {
   const order = g.dayState.speechOrder;
   if (g.dayState.speechIndex < 0) g.dayState.speechIndex = 0;
@@ -1566,7 +1589,7 @@ function startNominationPhase(g) {
   g.dayState.mode = 'nomination';
   g.dayState.speechEndsAt = null;
   g.dayState.freeEndsAt = null;
-  broadcastStatus(g, '【提名阶段】每人每天可提名一次、被提名一次。可提名自己或已死亡玩家。', 'system');
+  broadcastStatus(g, '【说书人】现在接受提名。每位存活玩家今天可提名一次，每人最多被提名一次。可以提名自己或死者。', 'system');
 }
 // 白天计时器：轮流发言超时自动换人；最后自由发言超时自动进入提名。说书人/玩家/后台推送都会调用，幂等。
 function tickGame(g, now = Date.now()) {
@@ -1598,6 +1621,7 @@ function tickGame(g, now = Date.now()) {
   return false;
 }
 function nominate(g, nominatorId, nomineeId, reason = '') {
+  if(g.director&&g.dayState.mode!=='nomination')throw Error('请等待提名阶段');
   if (g.phase !== 'day') throw new Error('只有白天可以发起提名');
   if (g.dayState.currentNomination && !g.dayState.currentNomination.settled)
     throw new Error('上一项提名的投票尚未结束，同一时间只能有一名玩家被提名');
@@ -1611,25 +1635,26 @@ function nominate(g, nominatorId, nomineeId, reason = '') {
   // 贞洁者：首次被提名且提名者是镇民 → 提名者立即处决，白天立刻结束（死亡玩家失去能力，不触发）
   if (target.alive && target.roleId === 'virgin' && !target.abilityUsed && !isIncapacitated(target) && charOf(g, nom).type === 'townsfolk') {
     target.abilityUsed = true;
-    pushPublic(g, `【公开能力】${target.name}(${target.seat}号) 亮出【贞洁者】！提名者 ${nom.name}(${nom.seat}号) 立即被处决，今日白天结束。`, 'public');
+    pushPublic(g,'【说书人】'+nom.seat+' 号提名了 '+target.seat+' 号。'+nom.seat+' 号立即被处决并死亡。今天不再投票，提名结束。','public');
     nom.alive = false;
     g.dayState.executed = nom;
     g.dayState.publicActions.push({ type: 'virgin', actorId: target.id, targetId: nom.id });
     g.night.executedToday = nom;
     recordBy(g, target, 'public_ability', { targetId: nom.id, targetName: nom.name, text: `${target.name}(${target.seat}号) 亮出贞洁者，提名者 ${nom.name}(${nom.seat}号) 立即被处决`, secret: false });
-    recordBy(g, nom, 'execution', { text: `${nom.name}(${nom.seat}号) 因提名贞洁者被立即处决`, secret: false });
+    recordBy(g, nom, 'execution', { text: `${nom.name}(${nom.seat}号) 在提名后立即被处决`, secret: false });
     recomputeDerived(g);
     checkWin(g);
     if (!g.winner) beginNight(g, false);
     return { virgin: true, executed: nom.name };
   }
-  // 官方规则：提名者默认投出赞成票
-  const obj = { nominatorId, nomineeId, reason, votes: { [nominatorId]: true }, settled: false };
+  if(target.roleId==='virgin')target.abilityUsed=true;
+  // 提名者默认投出赞成票
+  const obj = { nominatorId, nomineeId, reason, votes: g.director?{}:{ [nominatorId]: true }, settled: false };
   g.dayState.nominations.push(obj);
   g.dayState.currentNomination = obj;
   record(g, 'nomination', { actorId: nom.id, actorName: nom.name, seat: nom.seat, targetId: target.id, targetName: target.name,
     text: `${nom.name}(${nom.seat}号) 提名 ${target.name}(${target.seat}号)${reason ? '：' + reason : ''}`, secret: false });
-  pushPublic(g, `【提名】${nom.name}(${nom.seat}号) 提名 ${target.name}(${target.seat}号)${reason ? '：' + reason : ''}。提名者默认赞成；请被提名人辩护，随后开始投票。`, 'nomination');
+  pushPublic(g, `【提名】${nom.name}(${nom.seat}号) 提名 ${target.name}(${target.seat}号)${reason ? '：' + reason : ''}。${g.director?"请提名者说明理由，被提名者回应。":"提名者默认赞成；请被提名人辩护，随后开始投票。"}`, 'nomination');
   return { nomination: obj };
 }
 function castVote(g, voterId, nomineeId, vote) {
@@ -1637,9 +1662,10 @@ function castVote(g, voterId, nomineeId, vote) {
   const n = g.dayState.currentNomination;
   if (!n || n.settled) throw new Error('当前没有进行中的投票');
   if (n.nomineeId !== nomineeId) throw new Error('投票目标不匹配');
+  if(g.director&&n.votes[voterId]!==undefined) throw Error('已经投票');
   const v = g.players.find(p => p.id === voterId);
   if (!v) throw new Error('投票者不存在');
-  if (voterId === n.nominatorId && vote === false) throw new Error('提名者默认投赞成票');
+  if (!g.director && voterId === n.nominatorId && vote === false) throw new Error('提名者默认投赞成票');
   if (!v.alive) {
     if (!v.ghostVote) throw new Error('你的幽灵票已用完');
     if (vote) v.ghostVote = false;
@@ -1647,8 +1673,9 @@ function castVote(g, voterId, nomineeId, vote) {
   const butler = g.players.find(p => p.roleId === 'butler' && p.alive && !isIncapacitated(p));
   if (butler && butler.id === voterId && butler.masterId) {
     const masterVote = n.votes[butler.masterId];
-    if (masterVote === undefined) throw new Error('需等主人投票后，管家才能投票');
-    if (masterVote !== vote) throw new Error('管家必须与主人投同一方向');
+    if (g.director && vote && !masterVote)throw Error("主人尚未投赞成票，你可以选择不投票");
+    if (!g.director && masterVote === undefined) throw new Error('需等主人投票后，管家才能投票');
+    if (!g.director && masterVote !== vote) throw new Error('管家必须与主人投同一方向');
   }
   n.votes[voterId] = !!vote;
   return { votes: Object.keys(n.votes).length };
@@ -1708,7 +1735,7 @@ function settleVote(g) {
 function tryScarletWoman(g) {
   if (g.players.some(p => p.alive && charOf(g, p).type === 'demon')) return false;
   const sw = g.players.find(p => p.alive && p.roleId === 'scarlet_woman' && !isIncapacitated(p));
-  if (!sw || g.players.filter(p => p.alive).length < 5) return false;
+  if (!sw || g.players.filter(p => p.alive).length < 4) return false;
   const impEntry = Object.entries(g.script.characters).find(([id]) => id === 'imp')
     || Object.entries(g.script.characters).find(([, c]) => c.type === 'demon');
   if (!impEntry) return false;
@@ -1716,7 +1743,7 @@ function tryScarletWoman(g) {
   sw.promotedFrom = 'scarlet_woman';
   pushPrivate(g, sw.id, '【猩红女巫】恶魔已死，你成为新的恶魔（小恶魔）！', 'night');
   pushPrivate(g, sw.id, `【你的角色】小恶魔（邪恶阵营）\n${impEntry[1].ability}`, 'role');
-  broadcastStatus(g, '【说书人】镇上的邪恶仍在延续……', 'system');
+
   recordBy(g, sw, 'role_change', { text: `${sw.name}(${sw.seat}号) 继任成为新的恶魔`, secret: true });
   recomputeDerived(g); // 角色变化 → 更新派生字段（邻座邪恶、邪恶距离）
   g.log.push({ at: Date.now(), text: '说书人：猩红女巫继任成为新的恶魔' });
@@ -1768,7 +1795,7 @@ function finishNominations(g) {
   const block = g.dayState.onBlock;
   if (block) return executeNominee(g, block.nomineeId);
   record(g, 'nomination_end', { text: '提名结束：今日无人进入待定区，无人被处决', secret: false });
-  pushPublic(g, '【提名结束】今日无人进入待定区（均未过半或最高票平票），无人被处决，白天结束进入夜晚。', 'system');
+  pushPublic(g, '【提名结束】今天没有唯一达到门槛的最高票者，无人被处决。白天结束。', 'system');
   endDay(g);
   return { executed: null, winner: g.winner, phase: g.phase };
 }
@@ -1794,22 +1821,27 @@ function usePublicAbility(g, playerId, targetId, declaration = '', options = {})
   if (!p.alive) throw new Error('死亡玩家已失去能力');
   // 酒鬼会以为自己拥有假身份的公开能力；说书人必须配合演出
   const shown = p.drunk && p.displayedRoleId ? g.script.characters[p.displayedRoleId] : charOf(g, p);
-  const ability = shown.publicAbility;
+  const claim=g.scriptId==='trouble_brewing'&&options.claim==='slayer';
+  const ability = claim ? {action:'slayer'} : shown.publicAbility;
   if (!ability) throw new Error('你没有可用的白天公开能力');
   const action = ability.action;
-  if (action !== 'gossip' && p.abilityUsed) throw new Error('本局能力已使用');
+  if (action !== 'gossip' && (claim?p.slayerDeclared:p.abilityUsed)) throw new Error('本局能力已使用');
   const incap = isIncapacitated(p); // 中毒/醉酒：照常公开宣布，但能力不生效，绝不能报错暴露状态
   if (action === 'slayer') {
     const t = g.players.find(x => x.id === targetId);
     if (!t) throw new Error('请选择一名目标');
-    p.abilityUsed = true;
-    const isDemon = !incap && t.alive && registersAsDemon(g, t);
+    if(p.slayerDeclared)throw Error('本局已宣告过猎手能力');
+    p.slayerDeclared=true;
+    const genuine=p.roleId==='slayer'&&!p.abilityUsed;
+    if(shown.id==='slayer')p.abilityUsed=true;
+    const isDemon = genuine && !incap && t.alive && registersAsDemon(g,t) && !(t.roleId==='recluse'&&isIncapacitated(t));
+    pushPublic(g,'我声明自己是猎手，向 '+t.seat+' 号使用能力。','speech',{playerId:p.id,name:p.name,seat:p.seat});
     if (isDemon) {
       t.alive = false;
-      pushPublic(g, `【公开能力·猎手】${p.name}(${p.seat}号) 公开宣布使用猎手能力，选择了 ${t.name}(${t.seat}号)！${t.name} 是恶魔，立即死亡！`, 'public');
+      pushPublic(g,'【说书人】'+t.seat+' 号死亡。','public');
       tryScarletWoman(g);
-    } else pushPublic(g, `【公开能力·猎手】${p.name}(${p.seat}号) 公开宣布使用猎手能力，选择了 ${t.name}(${t.seat}号)……无事发生。`, 'public');
-    if (declaration) speak(g, playerId, declaration);
+    } else pushPublic(g,'【说书人】无事发生。','public');
+    if (declaration && !claim) speak(g, playerId, declaration);
     g.dayState.publicActions.push({ type:'slayer', actorId:p.id, targetId:t.id, hit:isDemon });
     recordBy(g, p, 'public_ability', { targetId: t.id, targetName: t.name,
       text: `公开使用【猎手】选择 ${t.name}(${t.seat}号)${isDemon ? '，命中恶魔并击杀' : '，无事发生'}`, secret: false });
@@ -1925,6 +1957,24 @@ function typeLabel(t) { return { townsfolk: '村民', outsider: '外来者', min
 
 // ---------------- 权限网关：玩家视图 ----------------
 function getPlayerView(g, playerId) {
+  const v=playerPerspective(g,playerId);
+  if(v.me)v.me.slayerDeclared=!!g.players.find(p=>p.id===playerId)?.slayerDeclared;
+  if(g.director){
+    v.auto=require('./autohost').info(g);
+    if(g.players.length<7){v.evilChat=null;v.evilMembers=null}
+    else if(v.evilMembers)for(const m of v.evilMembers)m.roleName='邪恶阵营';
+    if(g.director.readyMode&&g.phase==='waiting'){
+      v.auto.readyIds=g.players.filter(p=>p.isBot||p.ready).map(p=>p.id);
+      v.auto.bot=!!g.players.find(p=>p.id===playerId)?.isBot;
+    }
+    if(g.phase==='night'){
+      v.night.stepLabel=v.night.awaiting?'轮到你行动':'等待天亮';
+      for(const x of v.players)if(g.night.killedTonight.includes(x.id))x.alive=true;
+    }
+  }
+  return v;
+}
+function playerPerspective(g, playerId) {
   const p = g.players.find(x => x.id === playerId);
   if (!p) throw new Error('无效玩家身份');
   tickGame(g);
@@ -2041,6 +2091,11 @@ function closeRoom(g) {
   return true;
 }
 function getStorytellerView(g) {
+  const view=storyView(g);
+  if(g.director?.readyMode)view.readyIds=g.players.filter(p=>p.isBot||p.ready).map(p=>p.id);
+  return view;
+}
+function storyView(g) {
   tickGame(g);
   if (g.phase === 'waiting') {
     const players = g.players.slice().sort((a, b) => a.seat - b.seat);
@@ -2068,7 +2123,7 @@ function getStorytellerView(g) {
   return {
     id: g.id, roomName: g.roomName, round: g.roundNo || 1, script: g.script, phase: g.phase, day: g.day,
     winner: g.winner, winnerReason: g.winnerReason, stKey: g.stKey,
-    assignmentReport: g.assignmentReport, evilChatOpen: !!g.evilChatOpen,
+    dealSource:g.dealSource, assignmentReport: g.assignmentReport, evilChatOpen: !!g.evilChatOpen,
     grimoire: g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({
       id: p.id, name: p.name, remark: p.remark || '', seat: p.seat, isBot: !!p.isBot, profile: p.profile,
       roleId: p.roleId, roleName: charOf(g, p).name, alignment: charOf(g, p).alignment, type: charOf(g, p).type,
@@ -2380,7 +2435,7 @@ function stateSig(g) {
     p: g.phase, d: g.day, w: g.winner || '', r: g.roundNo || 1,
     m: [g.messages.public.length, g.messages.evil.length,
       Object.keys(g.messages.private).sort().map(k => k + ':' + g.messages.private[k].length).join(',')],
-    pl: g.players.map(p => [p.id, p.name, p.remark || '', p.seat, p.alive, p.poisoned, p.drunk, p.protected, p.ghostVote, p.abilityUsed, p.roleId || '', p.masterId || '', (p.statuses || []).length].join('/')).join('|'),
+    pl: g.players.map(p => [p.id,!!p.ready, p.name, p.remark || '', p.seat, p.alive, p.poisoned, p.drunk, p.protected, p.ghostVote, p.abilityUsed, p.roleId || '', p.masterId || '', (p.statuses || []).length].join('/')).join('|'),
     wt: g.phase === 'waiting' ? (g.waiting?.capacity || '') : '',
     n: [g.night.stepIndex, g.night.steps.length, g.night.awaiting ? g.night.awaiting.playerId + ':' + g.night.awaiting.step : '', g.night.events.length].join('|'),
     ds: [g.dayState.mode, g.dayState.speechIndex, g.dayState.speechOrder.length, g.dayState.nominations.length,
@@ -2397,6 +2452,8 @@ function stateSig(g) {
 }
 
 module.exports = {
+  roomList:()=>Array.from(games.values(),g=>({id:g.id,name:g.roomName,script:g.script.name,auto:!!g.director,phase:g.winner?'ended':g.phase,joined:g.players.length,capacity:g.director?.seats||g.waiting?.capacity||g.players.length,created:g.createdAt})).sort((a,b)=>b.created-a.created),
+  automatedGames:()=>Array.from(games.values()).filter(g=>g.director&&!g.winner),
   listScripts, getScript, saveScript, validateScript, defaultSettings,
   assignRoles, createGame, createRoom, joinRoom, addBot, hashPin, updatePlayerMeta, removeWaitingPlayer, startGame,
   getGame, getPlayerView, getStorytellerView, beginNight, tickGame,

@@ -104,7 +104,7 @@ function chatSessions() {
   list.push({ key: 'st', name: '说书人', sub: '提问 / 私信', avatar: '书',
     preview: lastSt ? String(lastSt.text || '').slice(0, 30) : '点击问说书人',
     count: stMsgs.length + (view.pendingAsk ? 1 : 0), cls: 'st' });
-  if (view.me.status?.isEvil || view.evilMembers) {
+  if (view.evilMembers || (!view.auto && view.me.status?.isEvil)) {
     const ev = view.evilChat || [];
     const lastEv = ev[ev.length - 1];
     list.push({ key: 'evil', name: '邪恶阵营', sub: '群聊 · 仅邪恶', avatar: '恶',
@@ -150,6 +150,7 @@ function renderChat() {
   const peer = cur && cur.peerId ? (view.players || []).find(p => p.id === cur.peerId) : null;
   setTextIfChanged('chatPeerTitle', cur ? cur.name : '公聊');
   let sub = cur ? cur.sub : '';
+  if ($('talkChat')) $('talkChat').hidden=cur?.key==='st';
   if (cur && cur.key === 'st') sub = '与说书人对话（规则 / 自己的状态 / 能力裁定）';
   if (cur && cur.key === 'evil') sub = '仅邪恶阵营队友可见';
   if (peer) sub = `${peer.alive === false ? '已死亡 · ' : ''}只有你们两人能看到`;
@@ -192,7 +193,7 @@ function renderChatThread(view, cur) {
       if (!m.playerId) return `<div class="bubble sys">${esc(m.text)}</div>`;
       const mine = m.playerId === state.playerId;
       const t = m.at ? `<span class="bubble-time">${fmtTime(m.at)}</span>` : '';
-      return `<div class="bubble ${mine ? 'me' : 'them'} pub-b"><b>${mine ? '你' : `${m.seat ? m.seat + '号 ' : ''}${esc(m.name || '玩家')}`}</b>${esc(m.text)}${t}</div>`;
+      return `<div class="bubble ${mine ? 'me' : 'them'} pub-b"><b>${mine ? '你' : `${m.seat ? m.seat + '号 ' : ''}${esc(m.name || '玩家')}`}</b>${voiceMessage(m,m.text)}${t}</div>`;
     }).join('') || '<div class="hint">还没有人说话。</div>';
   } else if (cur.key === 'st') {
     const msgs = view.storyMessages || [];
@@ -209,13 +210,13 @@ function renderChatThread(view, cur) {
   } else if (cur.key === 'evil') {
     const msgs = view.evilChat || [];
     sig = 'ev|' + msgs.length + '|' + (msgs[msgs.length - 1]?.at || '');
-    html = msgs.length ? msgs.map(m => `<div class="evil-msg ${m.playerId === state.playerId ? 'me' : 'them'}"><b>${esc(m.name)}${m.at ? ` · ${fmtTime(m.at)}` : ''}</b>${esc(m.text)}</div>`).join('')
+    html = msgs.length ? msgs.map(m => `<div class="evil-msg ${m.playerId === state.playerId ? 'me' : 'them'}"><b>${esc(m.name)}${m.at ? ` · ${fmtTime(m.at)}` : ''}</b>${voiceMessage(m,m.text)}</div>`).join('')
       : '<div class="hint" style="margin:auto">邪恶阵营群聊已开启，队友之间可以在这里讨论。</div>';
   } else {
     const pid = cur.key.slice(2);
     const msgs = (view.whispers || []).filter(m => m.from === pid || m.to === pid);
     sig = 'p|' + pid + '|' + msgs.length + '|' + (msgs[msgs.length - 1]?.at || '');
-    html = msgs.map(m => `<div class="bubble ${m.from === state.playerId ? 'me' : 'them'}"><b>${m.from === state.playerId ? '你' : `${m.fromName || '对方'}`}</b>${esc(cleanWhisperText(m))}${m.at ? `<span class="bubble-time">${fmtTime(m.at)}</span>` : ''}</div>`).join('')
+    html = msgs.map(m => `<div class="bubble ${m.from === state.playerId ? 'me' : 'them'}"><b>${m.from === state.playerId ? '你' : `${m.fromName || '对方'}`}</b>${voiceMessage(m,cleanWhisperText(m))}${m.at ? `<span class="bubble-time">${fmtTime(m.at)}</span>` : ''}</div>`).join('')
       || '<div class="hint">你们还没有私聊，直接发消息开始吧。</div>';
   }
   fillLog(box, html, sig);
@@ -239,12 +240,26 @@ function renderWaiting() {
   const view = state.view;
   if (!view || view.phase !== 'waiting') return;
   const ws = view.waiting || {};
-  const cap = ws.capacity || view.script.maxPlayers || '?';
-  $('waitRoomTitle').textContent = `${view.script.name} · ${view.roomName && view.roomName !== view.script.name ? view.roomName : '准备中'}`;
+  const ready=view.auto?.readyIds;
+  const button=$('readyBtn');
+  button.classList.toggle('hidden',!ready);
+  if(ready){
+    const mine=ready.includes(state.playerId);
+    button.disabled=view.auto.bot;
+    button.textContent=view.auto.bot?'机器人已准备':mine?'已准备 · 取消准备':'准备';
+    button.onclick=async()=>{
+      button.disabled=true;
+      try{await api('/api/games/'+view.id+'/ready','POST',{...auth(),ready:!mine});await refreshView()}
+      catch(e){toast(e.message)}
+      finally{button.disabled=!!view.auto.bot}
+    };
+  }
+  const cap = view.auto?.humans || ws.capacity || view.script.maxPlayers || '?';
+  $('waitRoomTitle').textContent = view.auto ? view.roomName : `${view.script.name} · ${view.roomName && view.roomName !== view.script.name ? view.roomName : '准备中'}`;
   $('waitRoomSub').textContent = `房间号 ${view.id} · 等待开始`;
   $('waitJoined').textContent = `${view.players.length}/${cap} 已加入`;
-  $('waitingTitle').textContent = `等待说书人开始（${view.players.length}/${cap}）`;
-  $('waitingSub').textContent = `你已入座 ${view.me.seat} 号位 · 本板 ${view.script.name}（${ws.minPlayers || view.script.minPlayers}-${ws.maxPlayers || view.script.maxPlayers} 人）`;
+  $('waitingTitle').textContent = ready ? (ready.length===cap?'全员就绪，正在配板…':'纯 AI 主持 · 已准备 '+ready.length+'/'+cap) : view.auto ? `真人到齐自动开始 · 补位 ${view.auto.seats-cap} 人` : `等待说书人开始（${view.players.length}/${cap}）`;
+  $('waitingSub').textContent = ready ? ('满座且全员准备后自动开局 · 你是 '+view.me.seat+' 号。'+view.players.filter(p=>!ready.includes(p.id)).map(p=>p.seat+'号未准备').join('、')) : `你已入座 ${view.me.seat} 号位 · 本板 ${view.script.name}（${ws.minPlayers || view.script.minPlayers}-${ws.maxPlayers || view.script.maxPlayers} 人）`;
   const box = $('waitRoundTable');
   const rSig = JSON.stringify(['w', view.id, view.players.map(p => [p.id, p.name, p.seat])]);
   if (box.dataset.sig !== rSig) {
@@ -281,13 +296,13 @@ function renderMyRole() {
   const team = evil ? '邪恶阵营' : '善良阵营';
   const compact = $('myRoleCompact');
   compact.className = 'my-role-panel' + (evil ? ' evil' : '');
-  compact.innerHTML = `<div class="rp-top">
+  compact.innerHTML = `<details class="identity-details" ${compact.querySelector('details')?.open?'open':''}><summary class="rp-top">
       <div class="rp-main">
         <div class="rp-name">${esc(me.role.name)} <small>${esc(me.role.en || '')}</small></div>
         <div class="rp-meta">${me.seat}号 ${esc(me.name)} · ${me.alive ? '存活' : '死亡'}</div>
       </div>
       <span class="pill ${evil ? 'evil' : 'good'}">${team} · ${typeLabel(me.role.type)}</span>
-    </div>
+    </summary>
     <div class="rp-ab"><b>角色能力</b>${esc(me.role.ability)}</div>
     <div class="rp-team"><b>你的阵容</b>
       ${evil
@@ -299,7 +314,7 @@ function renderMyRole() {
     <div class="rp-foot">
       <div class="status-pills">${pills || '<span class="status-pill">存活</span>'}</div>
       <button class="rp-go" id="rpGoBoard">板子全部角色 ›</button>
-    </div>`;
+    </div></details>`;
   const go = $('rpGoBoard'); if (go) go.onclick = () => setPage('board');
   $('myRoleFull').innerHTML = `<div class="my-role ${evil ? 'evil' : ''}">
     <div class="mr-top">
@@ -352,7 +367,7 @@ function renderRoundTable() {
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
   box.outerHTML = roundTable(tablePlayers, { selfId: state.playerId, size: 54, minHeight: 320,
-    selected: state.playerId, speakerId, centerLabel: '城镇广场' })
+    selected: state.playerId, speakerId, centerLabel: '第 '+view.day+(view.phase==='night'?' 夜':view.winner?' 天 · 终局':' 天') })
     .replace('<div class="round-table"', `<div id="roundTable" class="round-table" data-sig="${esc(sig)}"`);
   $('roundTable').querySelectorAll('.round-seat').forEach(el => {
     el.onclick = () => {
@@ -365,7 +380,7 @@ function renderRoundTable() {
 function openPlayerModal(id) {
   const view = state.view, p = (view.players || []).find(x => x.id === id);
   if (!p) return;
-  const nomMode = view.phase === 'day' && view.dayState?.mode === 'nomination';
+  const nomMode = view.me.alive && view.phase === 'day' && view.dayState?.mode === 'nomination'&&!view.dayState.currentNomination;
   showModal(`${p.seat}号 ${esc(p.name)}`, `
     <p class="hint">${p.alive ? '存活玩家' : '已死亡，仍可发言与投幽灵票'}${p.speaking ? ' · 正在发言' : ''}</p>
     <div class="row">
@@ -374,13 +389,13 @@ function openPlayerModal(id) {
     </div>
     <label class="field-label">或直接发一条私聊</label>
     <input id="quickMsg" class="input" placeholder="发给他…">
-    <div class="row"><button class="btn btn-accent btn-sm" id="quickSend">发送私聊</button></div>`);
+    <div class="row"><button class="btn btn-accent btn-sm" id="privateSend">发送私聊</button></div>`);
   $('dmBtn').onclick = () => {
     closeModal();
     setPage('chat');
     selectChatSession('p:' + p.id);
   };
-  $('quickSend').onclick = () => sendChat($('quickMsg').value, p.id).then(() => closeModal()).catch(e => toast(e.message));
+  $('privateSend').onclick = () => sendChat($('quickMsg').value, p.id).then(() => closeModal()).catch(e => toast(e.message));
   if ($('nomBtn')) $('nomBtn').onclick = () => api(`/api/games/${state.gameId}/day/nominate`, 'POST', { ...auth(), targetId: p.id })
     .then(() => { closeModal(); toast('提名已提交'); return refreshView(); }).catch(e => toast(e.message));
 }
@@ -454,12 +469,12 @@ function renderTimerBar() {
     const sec = ds.speechSeconds || 120;
     el.innerHTML = timerHTML({
       title: mine ? '轮到你发言' : `${sp ? sp.seat + '号 ' + esc(sp.name) : '玩家'} 发言中`,
-      sub: `从 1 号位顺时针 · 每人 ${Math.round(sec / 6) / 10} 分钟`,
+      sub: `从 1 号位顺时针 · 每人 ${sec} 秒`,
       endsAt: ds.speechEndsAt, total: sec * 1000, cls: mine ? 'mine' : ''
     });
   } else if (view.phase === 'day' && ds.mode === 'free' && ds.freeEndsAt) {
     const sec = ds.freeSpeechSeconds || 120;
-    el.innerHTML = timerHTML({ title: '自由发言（最后 2 分钟）', sub: '时间到后自动进入提名阶段', endsAt: ds.freeEndsAt, total: sec * 1000, cls: 'free' });
+    el.innerHTML = timerHTML({ title: '自由发言', sub: '时间到后自动进入提名阶段', endsAt: ds.freeEndsAt, total: sec * 1000, cls: 'free' });
   } else el.innerHTML = '';
   tickTimers();
 }
@@ -473,32 +488,31 @@ function renderActions() {
     ds.mode, ds.currentSpeakerId, ds.speechSeconds, ds.tieFloor,
     cn ? [cn.nominatorId, cn.nomineeId, (cn.votedIds || []).join(',')] : null,
     block ? [block.nomineeId, block.votes] : null,
-    m.id, m.alive, m.ghostVote, m.status?.abilityUsed, m.publicAbility?.action || '', m.publicAbility?.trigger || '']);
+    m.id,m.slayerDeclared, m.alive, m.ghostVote, m.status?.abilityUsed, m.publicAbility?.action || '', m.publicAbility?.trigger || '']);
   if (bar.dataset.sig === actSig) return;
   bar.dataset.sig = actSig;
   if (view.phase === 'ended') {
     bar.innerHTML = `<div class="vote-card" style="border-color:var(--gold);background:rgba(217,177,106,.08)">
       <div class="vote-title" style="color:var(--gold)">${view.winner === 'good' ? '善良阵营胜利' : '邪恶阵营胜利'}</div>
       <div style="font-size:12px;color:var(--muted)">${esc(view.winnerReason || '')}</div>
-      <div class="vote-note">等待说书人开启下一局：同一房间、保留座位，会自动分配新角色。</div></div>`;
+      <div class="vote-note">${view.auto?'本局已结束。退出房间后可创建新的自动主持局。':'等待说书人开启下一局。'}</div></div>`;
     return;
   }
   if (view.phase !== 'day') { bar.innerHTML = ''; return; }
   let html = '';
   if (ds.mode === 'speech' && ds.currentSpeakerId === m.id) {
-    html += `<div class="vote-card" style="border-color:var(--gold);background:rgba(217,177,106,.08)">
-      <div class="vote-title">轮到你发言（${Math.round((ds.speechSeconds || 120) / 6) / 10} 分钟）</div>
-      <div class="vote-bar" style="grid-template-columns:1fr"><button class="btn btn-accent" id="finishSpeech">完成我的发言</button></div>
-      <div class="vote-note">按 1 号位开始顺时针轮流发言，时间到会自动轮到下一位；全部说完后还有 2 分钟自由发言。</div></div>`;
+    html += `<button class="btn btn-accent" id="finishSpeech">结束发言</button>`;
   }
-  if (m.publicAbility && m.publicAbility.trigger === 'day' && m.alive &&
+  if(view.script.id==='trouble_brewing'&&m.alive){
+    html+=`<div class="player-actions"><button class="btn btn-danger btn-sm" id="pubAbility">公开宣告 · 身份与技能</button></div>`;
+  }else if (m.publicAbility && m.publicAbility.trigger === 'day' && m.alive &&
       (m.publicAbility.action === 'gossip' || !m.status.abilityUsed)) {
     html += `<div class="player-actions"><button class="btn btn-danger btn-sm" id="pubAbility">公开使用：${esc(m.publicAbility.action || '能力')}</button></div>`;
   }
   if (cn) {
     const nom = (view.players || []).find(p => p.id === cn.nominatorId);
     const tgt = (view.players || []).find(p => p.id === cn.nomineeId);
-    if (cn.nominatorId === m.id) {
+    if (!view.auto && cn.nominatorId === m.id) {
       html += `<div class="vote-card"><div class="vote-title">你提名了 ${tgt ? tgt.seat + '号 ' + esc(tgt.name) : ''}</div>
         <div class="vote-note">提名者默认投赞成票且不能更改；等待其他人投票与说书人结算。</div></div>`;
     } else if (m.alive || m.ghostVote) {
@@ -506,10 +520,10 @@ function renderActions() {
       html += `<div class="vote-card">
         <div class="vote-title">${nom ? nom.seat + '号 ' + esc(nom.name) : '有人'} 提名了 ${tgt ? tgt.seat + '号 ' + esc(tgt.name) : ''}</div>
         <div class="vote-bar">
-          <button class="btn btn-primary" id="voteYes">赞成处决</button>
-          <button class="btn btn-ghost" id="voteNo">不投票</button>
+          <button class="btn btn-primary" id="voteYes" ${view.auto&&voted?"disabled":""}>赞成处决</button>
+          <button class="btn btn-ghost" id="voteNo" ${view.auto&&voted?"disabled":""}>不投票</button>
         </div>
-        <div class="vote-note">${!m.alive ? '你已死亡：投赞成票会消耗你唯一一次幽灵票。' : '存活人数一半（向上取整）且为最高票才进入待定区。'}${voted ? ' 你已投过票，可在此重新选择。' : ''}</div>
+        <div class="vote-note">${!m.alive ? '你已死亡：投赞成票会消耗你唯一一次幽灵票。' : '存活人数一半（向上取整）且为最高票才进入待定区。'}${voted ? (view.auto?' 本轮已提交，无法更改。':' 你已投过票，可在此重新选择。') : ''}</div>
       </div>`;
     } else {
       html += `<div class="vote-card"><div class="vote-title">${nom ? nom.seat + '号 ' + esc(nom.name) : '有人'} 提名了 ${tgt ? tgt.seat + '号 ' + esc(tgt.name) : ''}</div>
@@ -533,6 +547,8 @@ function renderActions() {
   bind('pubAbility', openPublicAbilityModal);
 }
 function openPublicAbilityModal() {
+  if(state.view.script.id==='trouble_brewing')return declareRole();
+
   const view = state.view, me = view.me;
   showModal('公开触发能力', `<p class="hint">${esc(me.role.ability)}</p>
     <label class="field-label">目标玩家（如需要）</label>
@@ -562,7 +578,16 @@ function renderGame() {
   $('gameTitle').textContent = view.roomName;
   $('phaseBadge').textContent = phaseLabel(view);
   $('aliveCount').textContent = `存活 ${(view.players || []).filter(p => p.alive).length}/${(view.players || []).length}`;
+  $('screenGame').dataset.phase=view.phase;
   renderMyRole(); renderSkillCard(); renderRoundTable();
+  const feed=$('townFeed');
+  const entries=(view.publicMessages||[]).slice(-5);
+  const stamp=JSON.stringify(entries);
+  if(feed.dataset.stamp!==stamp){
+    feed.dataset.stamp=stamp;
+    feed.innerHTML=entries.map(m=>`<div><strong>${m.playerId?esc(m.name||'玩家'):'钟楼'}</strong>${voiceMessage(m,m.text)}</div>`).join('');
+    feed.scrollTop=feed.scrollHeight;
+  }
   renderChat(); renderDawnTTS(view.publicMessages || []);
   renderNightAction(); renderActions(); renderTimerBar(); renderBoard(); renderReviewHint();
   updateBadges();
@@ -607,7 +632,7 @@ function detectNotifs(prev, view) {
   // 发言
   const ds = view.dayState || {}, pds = prev.dayState || {};
   if (view.phase === 'day' && ds.mode === 'speech' && ds.currentSpeakerId === state.playerId && pds.currentSpeakerId !== state.playerId) {
-    notify('轮到你发言', `${Math.round((ds.speechSeconds || 120) / 6) / 10} 分钟，按顺时针依次发言`, 'good');
+    notify('轮到你发言', `${ds.speechSeconds || 120} 秒，按顺时针依次发言`, 'good');
   }
   // 新提名
   if (ds.currentNomination && !pds.currentNomination && ds.currentNomination.nominatorId !== state.playerId) {
@@ -638,7 +663,7 @@ function applyView(view) {
   state.viewSig = viewSignature(view);
   const prev = state.view && view && state.view.id === view.id ? state.view : null;
   const prevRound = state.round;
-  state.view = view;
+  state.view = view; clockStatus();
   detectNotifs(prev, view);
   if (prevRound && (view.round || 1) !== prevRound) resetLocalCaches();
   state.round = view.round || 1;
@@ -728,6 +753,13 @@ async function refreshView(silent) {
 async function sendChat(text, targetId) {
   const msg = String(text || '').trim();
   if (!msg) return;
+  const shot=msg.match(/^(?:我是|我声明我是|我宣称)?(?:猎人|猎手)[，,、：:\s]*(?:使用技能|发动技能|开枪|射击|射|打|选择|带走|杀|枪|向|对)\s*(\d{1,2})\s*号?(?:玩家)?(?:开枪|使用技能)?[！!。]?$/);
+  if(targetId==='all'&&shot&&state.view.script.id==='trouble_brewing'){
+    const t=state.view.players.find(p=>p.seat===Number(shot[1]));
+    if(!t)throw Error('没有该座位');
+    if(state.view.phase!=='day'||!state.view.me.alive)throw Error('只有存活玩家能在白天公开使用能力');
+    return declareRole(t.id);
+  }
   await api(`/api/games/${state.gameId}/chat`, 'POST', { ...auth(), targetId: targetId || 'all', text: msg });
   ['chatInput', 'quickInput', 'quickMsg'].forEach(id => { const el = $(id); if (el) el.value = ''; });
   toast(targetId && targetId !== 'all' ? '已发送私聊' : '已发送');
@@ -765,12 +797,18 @@ $('chatInput').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); s
 $('quickSend').onclick = () => sendChat($('quickInput').value, 'all').catch(e => toast(e.message));
 $('quickInput').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('quickSend').click(); } };
 $('abilityApplyBtn').onclick = () => {
+  const v=state.view;
+  if(v?.auto&&v.script.id==='trouble_brewing'){
+    if(v.phase!=='day')return toast('夜间请等待说书人的私人行动提示');
+    if(!v.me.alive)return toast('死亡后无法主动宣告技能');
+    return declareRole();
+  }
   showModal('申请使用能力 · 说书人核对', `
-    <p class="hint">描述你要使用的能力或公开声明，AI 会先生成裁定草稿，真人说书人核对确认后才会发送结果。</p>
+    <p class="hint">描述你要使用的能力或公开声明，自动局中请用公开能力按钮执行技能。真人主持局由说书人核对申请。</p>
     <textarea id="applyText" class="input" style="min-height:90px" placeholder="例如：我是猎手，公开选择 4 号玩家，宣布他是恶魔"></textarea>
     <div class="row"><button class="btn btn-accent btn-sm" id="applySend">提交给说书人核对</button></div>`);
   $('applySend').onclick = () => api(`/api/games/${state.gameId}/approvals/propose`, 'POST', { ...auth(), kind: 'ability', question: $('applyText').value })
-    .then(() => { closeModal(); toast('已提交，等待说书人核对'); return refreshView(); }).catch(e => toast(e.message));
+    .then(() => { closeModal(); toast(state.view?.auto?'申请已发送，请查看私信':'已提交，等待说书人核对'); return refreshView(); }).catch(e => toast(e.message));
 };
 
 /* ---------------- 加入 / 重连 ---------------- */
@@ -790,8 +828,38 @@ async function enterRoom(room, name, token, pin) {
   startStream(); startPolling();
   toast(r.relogin && !token ? `欢迎回来，已进入 ${r.seat} 号座位` : `已入座 ${r.seat}号`);
 }
+for(let i=5;i<=15;i++)$('autoSeats').add(new Option(i+' 人',i));
+$('autoSeats').onchange=()=>{
+ const human=$('autoHumans'),old=+human.value||1;
+ human.replaceChildren();
+ for(let i=1;i<=+$('autoSeats').value;i++)human.add(new Option(i+' 名真人',i));
+ human.value=Math.min(old,+$('autoSeats').value)
+};
+$('autoSeats').onchange();
+$('autoOptions').ontoggle=()=>{
+ const open=$('autoOptions').open;
+ $('inRoom').hidden=$('roomLabel').hidden=open;
+ $('joinBtn').textContent=open?'创建并入座':'进入房间'
+};
+function clockStatus(){
+ const h=state.view?.auto,bar=$('autoStatus');
+ bar.hidden=!h;
+ if(h&&state.view.phase==='day'&&['speech','free'].includes(state.view.dayState.mode)){bar.textContent='房间 '+state.gameId+'　·　自动主持';return}
+ if(h&&state.view.phase==='day'&&(!h.until||h.until<Date.now())&&state.view.dayState.mode==='nomination'){bar.textContent='房间 '+state.gameId+'　·　'+(state.view.dayState.currentNomination?'投票中':'开放提名');return}
+ if(h)bar.textContent='自动主持 · '+state.gameId+' ｜ '+h.status+(h.until?'　'+Math.max(0,Math.ceil((h.until-Date.now())/1000))+' 秒':'');
+}
+setInterval(clockStatus,500);
 $('joinBtn').onclick = async () => {
   const room = $('inRoom').value.trim(), name = $('inName').value.trim(), pin = $('inPin').value.trim();
+  if ($('autoOptions').open) {
+    const btn=$('joinBtn');btn.disabled=true;
+    try{
+      const r=await api('/api/auto','POST',{name,pin,seats:+$('autoSeats').value,humans:+$('autoHumans').value,fast:$('autoSpeed').value==='fast'});
+      $('autoOptions').open=false;$('inRoom').value=r.gameId;
+      await enterRoom(r.gameId,name,r.token,pin);$('inPin').value='';
+    }catch(e){toast(e.message)}finally{btn.disabled=false}
+    return;
+  }
   if (!room) return toast('请输入房间号');
   if (!name) return toast('请输入你的名字');
   if (!/^\d{4,8}$/.test(pin)) return toast('请输入 4-8 位数字座位密码');
@@ -826,6 +894,39 @@ bindModal();
       try { await enterRoom(room, storedName, token); return; } catch (e) { /* 令牌失效则显示登录页，用名字+密码重新登录 */ }
     }
     showScreen('join');
-    if (!room) $('inRoom').focus(); else if (storedName && room === storedRoom) $('inPin').focus(); else $('inName').focus();
+    if (!room) $('inRoom').blur(); else if (storedName && room === storedRoom) $('inPin').focus(); else $('inName').focus();
   } catch (e) { toast('初始化失败：' + e.message); }
 })();
+
+function declareRole(targetId){
+ const v=state.view;
+ const roles=Object.values((state.script||v.script).characters||{});
+ if(!roles.length)return toast('剧本正在加载，请稍后重试');
+ showModal('公开宣告',`
+ <label class="field-label">你要声明的身份</label>
+ <select class="input" id="claimRole">${roles.map(c=>`<option value="${esc(c.id)}" ${c.id==='slayer'?'selected':''}>${esc(c.name)}</option>`).join('')}</select>
+ <div id="claimShot">
+ <p class="hint">所有存活玩家均可宣称猎手。仅有效的猎手能力会造成死亡。每人每局可宣告开枪一次。</p>
+ <select class="input" id="shotTarget"><option value="">选择开枪目标</option>${v.players.map(p=>`<option value="${esc(p.id)}">${p.seat}号 · ${esc(p.name)}</option>`).join('')}</select>
+ <button id="fireShot" class="btn btn-danger m-big-btn">宣告并开枪</button></div>
+ <button class="btn btn-ghost m-big-btn" id="justClaim">只公开身份声明</button>
+ <p class="hint">身份声明不会验证真伪，也不会触发夜间能力。</p>`);
+ $('shotTarget').value=targetId||'';
+ $('claimRole').onchange=()=>{$('claimShot').hidden=$('claimRole').value!=='slayer'};
+ if(v.me.slayerDeclared){$('fireShot').disabled=true;$('fireShot').textContent='本局已宣告过开枪'}
+ $('justClaim').onclick=async()=>{
+  const role=$('claimRole').selectedOptions[0].textContent;
+  try{await sendChat('我声明自己的身份是【'+role+'】。','all');closeModal()}catch(e){toast(e.message)}
+ };
+ $('fireShot').onclick=async()=>{
+  const t=$('shotTarget'),btn=$('fireShot');
+  if(!t.value)return toast('请选择开枪目标');
+  if(!confirm('向全镇宣告猎手并对 '+t.selectedOptions[0].textContent+' 开枪？'))return;
+  btn.disabled=true;
+  try{
+   const result=await api('/api/games/'+state.gameId+'/day/public-ability','POST',{...auth(),targetId:t.value,claim:'slayer'});
+   if(targetId){$('quickInput').value='';$('chatInput').value=''}
+   closeModal();toast(result.result.text);await refreshView()
+  }catch(e){btn.disabled=false;toast(e.message)}
+ };
+}

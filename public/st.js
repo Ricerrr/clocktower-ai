@@ -347,7 +347,45 @@ function loadBriefInto(boxId, pid) {
     .then(j => { const el = $(boxId); if (el) el.innerHTML = briefHTML(j.briefing); })
     .catch(() => {});
 }
+function openHostedRoom(j){
+    state.view=null;state.viewSig='';
+    closeStream();
+    state.gameId = j.gameId; state.stKey = j.stKey;
+    if (!EMBED && !SOLO) { localStorage.setItem('ct_st_game', j.gameId); localStorage.setItem('ct_st_key', j.stKey); }
+    state.dmPlayer = ''; state.dmSig = ''; state.dmThreadsSig = ''; state.statusSig = ''; state.sheetSig = '';
+    state.turnSig = ''; state.skillFeedSig = ''; state.pdirSig = ''; state.alertsSig = ''; state.suggestText = ''; state.tlSig = '';
+    loadReadState(); hideSuggestion();
+    applyView(j.view);
+    startStream();
+}
+let hostedRooms=[];
+async function loadHostedRooms(){
+  const box=$('stRooms');
+  try{
+    hostedRooms=(await api('/api/rooms')).rooms;
+    box.textContent=hostedRooms.length?'':'暂无房间，可在下方创建';
+    for(const r of hostedRooms){
+      const b=document.createElement('button');
+      b.className='btn btn-ghost';
+      b.style.cssText='text-align:left;white-space:pre-line;height:auto;overflow-wrap:anywhere;padding:10px';
+      b.textContent=(r.name||'未命名')+' · '+r.id+'\n'+(r.auto?'AI 主持':'真人配合')+' · '+r.joined+'/'+r.capacity+' 人 · '+({waiting:'等待中',night:'夜间',day:'白天',ended:'已结束'}[r.phase]||r.phase)+'　进入 →';
+      b.onclick=()=>enterHostedRoom(r.id);box.append(b);
+    }
+  }catch(e){if(e.code==='ST_AUTH')showLogin(e.message);else box.textContent=e.message}
+}
+async function enterHostedRoom(value){
+  const id=value.trim();if(!id)return;
+  const room=hostedRooms.find(r=>r.id.toLowerCase()===id.toLowerCase());
+  try{openHostedRoom(await api('/api/rooms/'+encodeURIComponent(room?.id||id)+'/enter','POST',{}))}
+  catch(e){if(e.code==='ST_AUTH')showLogin(e.message);else toast(e.message)}
+}
+$('stReload').onclick=loadHostedRooms;
+$('stEnter').onsubmit=e=>{e.preventDefault();enterHostedRoom($('stRoomId').value)};
 function showScreen(name) {
+  if(name==='lobby')loadHostedRooms();
+  if(name==='lobby'&&['localhost','127.0.0.1'].includes(location.hostname)){
+    $('dealerBox').hidden=false;dealerRequest('status');
+  }
   const map = { login: 'screenLogin', lobby: 'screenLobby', wait: 'screenWait', desk: 'screenDesk' };
   Object.entries(map).forEach(([k, id]) => $(id).classList.toggle('hidden', k !== name));
 }
@@ -397,14 +435,7 @@ $('createRoomBtn').onclick = async () => {
       scriptId: state.selected.id, roomName: $('roomName').value.trim() || undefined,
       playerCount: state.count, settings: { reviewMode: $('reviewMode').value }
     });
-    closeStream();
-    state.gameId = j.gameId; state.stKey = j.stKey;
-    if (!EMBED && !SOLO) { localStorage.setItem('ct_st_game', j.gameId); localStorage.setItem('ct_st_key', j.stKey); }
-    state.dmPlayer = ''; state.dmSig = ''; state.dmThreadsSig = ''; state.statusSig = ''; state.sheetSig = '';
-    state.turnSig = ''; state.skillFeedSig = ''; state.pdirSig = ''; state.alertsSig = ''; state.suggestText = ''; state.tlSig = '';
-    loadReadState(); hideSuggestion();
-    applyView(j.view);
-    startStream();
+    openHostedRoom(j);
     toast('房间已创建，把链接发给玩家吧');
   } catch (e) {
     if (e.code === 'ST_AUTH') showLogin(e.message); else toast(e.message);
@@ -494,6 +525,7 @@ function renderWaiting() {
 
   const can = !!ws.canStart;
   const btn = $('startGameBtn');
+  if(view.readyIds){btn.disabled=true;btn.textContent='纯 AI · 已准备 '+view.readyIds.length+'/'+view.waiting.capacity+'，全员就绪后自动开始';return}
   btn.disabled = !can;
   btn.textContent = can ? `开始游戏 · 分配角色（${players.length} 人）`
     : (players.length < minP ? `还差 ${minP - players.length} 人可开始（需 ${minP}-${maxP} 人）` : `人数超出上限（最多 ${maxP} 人）`);
@@ -546,7 +578,7 @@ $('startGameBtn').onclick = async () => {
 $('waitBack').onclick = exitRoom;
 $('backLobby').onclick = exitRoom;
 function exitRoom() {
-  if (!confirm('退出当前房间？房间会保留在服务端，但需要房间号和密钥才能回来。')) return;
+  if (!confirm('退出当前房间？房间会保留在服务端，可从大厅重新进入。')) return;
   closeStream();
   state.gameId = ''; state.stKey = ''; state.view = null; state.viewSig = '';
   state.dmSig = ''; state.dmThreadsSig = ''; state.statusSig = ''; state.sheetSig = '';
@@ -750,7 +782,7 @@ function renderDesk() {
   if (!view) return;
   if (view.phase === 'waiting') { showScreen('wait'); renderWaiting(); return; }
   showScreen('desk');
-  $('deskTitle').textContent = view.roomName;
+  $('deskTitle').textContent = view.roomName+(view.dealSource?' · '+view.dealSource:'');
   $('phaseBadge').textContent = phaseLabel(view);
   $('roundBadge').textContent = `第 ${view.round || 1} 局`;
   $('aliveBadge').textContent = `存活 ${(view.grimoire || []).filter(p => p.alive).length}/${(view.grimoire || []).length}`;
@@ -1352,3 +1384,25 @@ bindModal();
     await bootMain();
   } catch (e) { toast('初始化失败：' + e.message); }
 })();
+
+async function dealerRequest(action){
+ const msg=$('dealMsg'),btn=$('enableDealer');
+ btn.disabled=true;
+ try{
+  if(action==='enable')msg.textContent='正在验证模型响应…';
+  const d=await api('/api/dealer','POST',{action,provider:$('provider').value,model:$('modelId').value.trim(),key:action==='enable'?$('dealerKey').value.trim():''});
+  $('dealerKey').value='';
+  $('provider').value=d.provider;
+  $('modelId').value=d.model;
+  $('dealerKey').placeholder=d.configured?'同一服务留空沿用当前密钥':'输入密钥';
+  $('dealState').textContent=d.enabled?d.provider+' 已启用':'本地规则';
+  msg.textContent=d.enabled?'已启用 · '+d.model:'当前由本地规则分配角色和线索';
+ }catch(e){msg.textContent=e.message}
+ finally{btn.disabled=false}
+}
+$('provider').onchange=()=>{
+ $('modelId').value=({OpenAI:'gpt-4.1-mini',DeepSeek:'deepseek-flash',Bailian:'qwen3.7-plus'})[$('provider').value];
+ $('dealerKey').value='';
+};
+$('enableDealer').onclick=()=>dealerRequest('enable');
+$('disableDealer').onclick=()=>{if(confirm('停用说书人 API 并清除界面保存的密钥？'))dealerRequest('disable')};

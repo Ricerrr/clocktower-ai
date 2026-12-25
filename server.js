@@ -167,6 +167,11 @@ app.get('/api/logs', wrap((req, res) => {
 }));
 
 // 说书人一键关闭房间：玩家端会立刻收到 closed 推送并断开，房间号与加入链接作废
+app.get('/api/rooms',wrap((req,res)=>{
+  requireSTAuth(req);
+  res.set('Cache-Control','no-store');
+  ok(res,{rooms:E.roomList()});
+}));
 app.post('/api/games/:id/close', wrap((req, res) => {
   const g = requireGame(req.params.id);
   if (req.body && req.body.stKey) requireST(g, req.body.stKey); else requireSTAuth(req);
@@ -208,9 +213,30 @@ app.post('/api/games', wrap((req, res) => {
 }));
 
 // 手机流程：创建等待房间（选板子 → 选人数）→ 玩家凭通用链接自行加入 → 说书人备注/排座 → 开始
+const Director=require('./autohost');
+const Dealer=require('./dealer');
+app.post('/api/dealer',wrap(async(req,res)=>{
+  const addr=req.socket.remoteAddress;
+  if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(addr)||!['localhost:'+PORT,'127.0.0.1:'+PORT].includes(req.headers.host)||!req.is('application/json'))throw Error('仅限本机控制台');
+  if(!AUTH.authRequired())throw Error('请用 start-auto.cmd 启用说书人登录');
+  requireSTAuth(req);
+  ok(res,await Dealer.settings(req.body));
+}));
+app.post('/api/auto',wrap((req,res)=>ok(res,Director.create(req.body))));
+setInterval(()=>{
+ for(const g of E.automatedGames()){
+  try{Director.step(g)}catch(e){LOG.error('director',e)}
+ }
+},500).unref();
 app.post('/api/rooms', wrap((req, res) => {
   requireSTAuth(req);
-  const g = E.createRoom(req.body || {});
+  const ai=req.body?.hostMode==='ai';
+  if(ai&&req.body.scriptId!=='trouble_brewing')throw Error('纯 AI 目前支持暗流涌动');
+  const g = E.createRoom(ai?{...req.body,settings:{reviewMode:'auto',speechSeconds:60,freeSpeechSeconds:45,skillChoiceSeconds:35}}:req.body||{});
+  if(ai){
+    g.director={readyMode:true,seats:g.waiting.capacity,humans:g.waiting.capacity,fast:false,until:0,label:'等待准备'};
+    E.persist();
+  }
   ok(res, { gameId: g.id, stKey: g.stKey, view: E.getStorytellerView(g) });
 }));
 // 玩家用「名字 + 数字密码」加入 / 登录自己的座位（密码错误连续 10 次锁定 1 分钟）
@@ -232,6 +258,15 @@ app.post('/api/games/:id/join', wrap((req, res) => {
   });
 }));
 // 测试台：添加机器人（等待期；需要说书人会话或该房间 stKey）
+app.post('/api/games/:id/ready',wrap((req,res)=>{
+  const g=requireGame(req.params.id);
+  const id=pid(g,req.body);
+  const p=g.players.find(x=>x.id===id);
+  if(!g.director?.readyMode||g.phase!=='waiting'||!p||p.isBot||typeof req.body.ready!=='boolean')throw Error('当前无法更改准备状态');
+  p.ready=req.body.ready;
+  E.persist();
+  ok(res,{ready:p.ready});
+}));
 app.post('/api/games/:id/bots', wrap((req, res) => {
   const g = requireGame(req.params.id);
   if (req.body?.stKey) requireST(g, req.body.stKey); else requireSTAuth(req);
@@ -253,9 +288,11 @@ app.post('/api/games/:id/lobby/remove', wrap((req, res) => {
   E.removeWaitingPlayer(g, req.body.playerId);
   ok(res, { view: E.getStorytellerView(g) });
 }));
-app.post('/api/games/:id/start', wrap((req, res) => {
+app.post('/api/games/:id/start', wrap(async (req, res) => {
   const g = requireGame(req.params.id);
   requireST(g, req.body.stKey);
+  if(g.director?.readyMode)throw Error('纯 AI 房间由全员准备触发开局');
+  await Dealer.plan(g);
   E.startGame(g);
   // 开局即按夜序自动执行：自动信息步骤依次结算，遇到玩家技能则自动私信提问并等待（超时默认不用）
   E.nightAutoRun(g);
@@ -283,6 +320,12 @@ app.get('/api/games/:id/player/:playerId', wrap((req, res) => {
   ok(res, { view: E.getPlayerView(g, req.params.playerId) });
 }));
 
+app.post('/api/rooms/:id/enter',wrap((req,res)=>{
+  requireSTAuth(req);
+  const g=requireGame(req.params.id);
+  res.set('Cache-Control','no-store');
+  ok(res,{gameId:g.id,stKey:g.stKey,view:E.getStorytellerView(g)});
+}));
 app.get('/api/games/:id/st', wrap((req, res) => {
   const g = requireGame(req.params.id);
   requireST(g, req.query.key);
@@ -397,8 +440,9 @@ app.post('/api/games/:id/day/nominations/finish', wrap((req, res) => {
 app.post('/api/games/:id/day/public-ability', wrap((req, res) => {
   const g = requireGame(req.params.id);
   const who = pid(g, req.body);
-  const r = E.usePublicAbility(g, who, req.body.targetId, req.body.declaration);
-  E.addSkillEvent(g, { playerId: who, label: '公开能力', detail: r.text || req.body.declaration || '公开使用能力', needsST: true, auto: true });
+  if(req.body.claim&&req.body.claim!=='slayer')throw Error('无效技能');
+  const r = E.usePublicAbility(g,who,req.body.targetId,String(req.body.declaration||'').trim().slice(0,160),{claim:req.body.claim});
+  E.addSkillEvent(g, { playerId: who, label: '公开能力', detail: r.text || req.body.declaration || '公开使用能力', needsST: !g.director, auto: true });
   E.persist();
   ok(res, { result: r });
 }));
@@ -421,9 +465,10 @@ app.post('/api/games/:id/skill/query', wrap((req, res) => {
 }));
 
 // 同房间继续下一局：保留房间号、说书人密钥、玩家令牌/座次/画像，清空对话记录并重新配角
-app.post('/api/games/:id/continue', wrap((req, res) => {
+app.post('/api/games/:id/continue', wrap(async (req, res) => {
   const g = requireGame(req.params.id);
   requireST(g, req.body.stKey);
+  await Dealer.plan(g);
   E.continueGame(g);
   E.nightAutoRun(g);
   E.persist();
@@ -438,6 +483,7 @@ app.post('/api/games/:id/evil-chat', wrap((req, res) => {
     throw new Error('只有邪恶阵营成员可以进入群聊');
   const text = String(req.body.text || '').trim().slice(0, 500);
   if (!text) throw new Error('消息不能为空');
+  if(g.director&&g.players.length<7)throw Error('不足七人时不开放邪恶群聊');
   E.pushEvil(g, p.id, text);
   E.persist();
   ok(res, {});
@@ -451,6 +497,7 @@ app.post('/api/games/:id/seats/reorder', wrap((req, res) => {
   ok(res, { players, view: E.getStorytellerView(g) });
 }));
 
+require('./voice')({app,wrap,requireGame,pid,E,ok});
 app.post('/api/games/:id/chat', wrap((req, res) => {
   const g = requireGame(req.params.id);
   const r = E.playerChat(g, pid(g, req.body), req.body.text, req.body.targetId || 'all');

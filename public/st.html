@@ -8,9 +8,10 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="dual.css">
   <link rel="stylesheet" href="mobile.css">
+<link rel="stylesheet" href="dusk.css">
 </head>
 <body class="m-body">
-<div id="notif" class="notif"></div>
+<a class="auto-link" href="player.html">进入自动主持大厅 →</a><div id="notif" class="notif"></div>
 
 <!-- ================= 0. 说书人密码登录（不能直接进入控制台） ================= -->
 <section id="screenLogin" class="m-screen hidden">
@@ -34,9 +35,25 @@
 <section id="screenLobby" class="m-screen hidden">
   <header class="m-top">
     <div class="brand-mark sm">✦</div>
-    <div class="mt-txt"><div class="mt-title">说书人 · 创建房间</div><div class="mt-sub" id="lanInfo">本地局域网</div></div>
+    <div class="mt-txt"><div class="mt-title">说书人 · 房间大厅</div><div class="mt-sub" id="lanInfo">本地局域网</div></div>
   </header>
   <div class="m-page active" style="display:block">
+    <section class="m-card">
+      <div class="m-card-head"><h2>进入已有房间</h2><button class="btn btn-ghost btn-sm" id="stReload">刷新</button></div>
+      <form id="stEnter" style="display:flex;gap:8px"><input class="input" style="min-width:0" id="stRoomId" placeholder="输入房间号" required><button class="btn btn-accent" style="flex:none">进入</button></form>
+      <div id="stRooms" style="max-height:220px;overflow:auto;margin-top:10px;display:grid;gap:8px"></div>
+    </section>
+    <details class="m-card" id="dealerBox" hidden>
+      <summary style="cursor:pointer;color:var(--gold)">✦　AI 说书人 · 配板与问答　<span id="dealState">设置</span></summary>
+      <p class="hint">暗流涌动 · 自动局与手动开局共用。配板、规则问答及夜间裁决共用模型。仅发送必要的局面和本地规则片段，异常时使用本地规则。测试与开局可能产生费用。</p>
+      <select class="input" id="provider"><option value="Bailian">阿里云百炼</option><option>DeepSeek</option><option>OpenAI</option></select>
+      <label class="field-label">模型名称</label><input class="input" id="modelId" value="deepseek-flash">
+      <label class="field-label">API 密钥 · 保存在本机 data/dealer.json 明文文件</label>
+      <input class="input" id="dealerKey" type="password" autocomplete="off" placeholder="输入密钥">
+      <p id="dealMsg" role="status" class="hint"></p>
+      <button class="btn btn-accent" id="enableDealer">测试并启用</button>
+      <button class="btn btn-ghost" id="disableDealer">停用并清除</button>
+    </details>
     <div class="m-card">
       <div class="m-card-head"><h2><span class="m-step">1</span>选择板子</h2><span id="scriptCount" class="pill gold"></span></div>
       <select id="scriptSelect" class="input"></select>

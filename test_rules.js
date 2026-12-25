@@ -8,7 +8,7 @@ function gameWithRoles(roles) {
   const g = E.createGame({ scriptId: 'trouble_brewing', players });
   g.players.forEach(p => {
     p.roleId = roles[Number(p.id.slice(1)) - 1]; // createGame 会洗牌，必须按玩家 ID 指定角色
-    p.alive = true; p.poisoned = false; p.drunk = false; p.displayedRoleId = null;
+    p.statuses=[]; p.alive = true; p.poisoned = false; p.drunk = false; p.displayedRoleId = null;
     p.protected = false; p.ghostVote = true; p.abilityUsed = false; p.masterId = null; p.promotedFrom = null;
   });
   g.phase = 'night'; g.day = 1; g.winner = null; g.winnerReason = '';
@@ -396,3 +396,27 @@ t('僧侣不能守护自己、占卜师不能重复选同一人', () => {
 });
 
 console.log(`\n规则闭环回归测试通过：${passed} 项`);
+
+{
+ const g=gameWithRoles(['slayer','imp','scarlet_woman','chef','empath']);
+ g.director={}; toDay(g);
+ const p=i=>g.players.find(x=>x.id==='P'+i);
+ E.usePublicAbility(g,p(1).id,p(2).id,'',{claim:'slayer'});
+ assert.equal(p(3).roleId,'imp');
+ assert(!/继任|转移|邪恶仍在延续|猩红女巫/.test(JSON.stringify(g.messages.public)));
+ assert.equal(E.getPlayerView(g,p(3).id).evilMembers,null);
+}
+{
+ const g=gameWithRoles(ROLES8);g.director={fast:true};toDay(g);E.startNominationPhase(g);
+ for(const i of [1,3]){
+  const id='P'+(i+1);
+  const n=E.nominate(g,'P'+i,id).nomination;
+  assert.equal(Object.keys(n.votes).length,0);
+  for(const v of ['P1','P2','P3','P4'])E.castVote(g,v,id,true);
+  E.settleVote(g);
+ }
+ assert.equal(g.dayState.onBlock,null);
+ E.nominate(g,'P5','P6');require('./autohost').step(g);
+ assert(g.messages.public.at(-1).text.includes('5 票可暂列'));
+}
+console.log('PASS: private succession and tie announcement');

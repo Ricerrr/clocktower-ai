@@ -19,6 +19,9 @@ function setText(id, text) { const el = $id(id); if (el && el.textContent !== te
 
 function setScreens() {
   const okAuth = !!T.session || T.authOff;
+  $id('roomPanel').classList.toggle('hidden',!okAuth);
+  if(okAuth) loadRooms();
+  else {roomVersion++; $id('roomList').replaceChildren();}
   $id('tLogin').classList.toggle('hidden', okAuth);
   $id('tSetup').classList.toggle('hidden', !okAuth || !!T.gameId);
   $id('tGame').classList.toggle('hidden', !(okAuth && T.gameId && T.stView));
@@ -89,12 +92,18 @@ $id('tScript').onchange = () => {
 };
 $id('tMinus').onclick = () => { T.count--; renderScript(); };
 $id('tPlus').onclick = () => { T.count++; renderScript(); };
+$id('hostMode').onchange=()=>{
+  const ai=$id('hostMode').value==='ai';
+  $id('aiHint').classList.toggle('hidden',!ai);
+  $id('tScript').disabled=ai;
+  if(ai&&T.script.id!=='trouble_brewing'){$id('tScript').value='trouble_brewing';$id('tScript').onchange()}
+};
 $id('tCreate').onclick = async () => {
   if (!T.script) return toast('先选择板子');
   const btn = $id('tCreate'); btn.disabled = true;
   try {
     const j = await api('/api/rooms', 'POST', {
-      scriptId: T.script.id, playerCount: T.count, roomName: $id('tRoomName').value.trim() || undefined
+      hostMode:$id('hostMode').value, scriptId: T.script.id, playerCount: T.count, roomName: $id('tRoomName').value.trim() || undefined
     });
     T.gameId = j.gameId; T.stKey = j.stKey; T.stView = j.view;
     T.entriesSig = ''; T.headerSig = '';
@@ -135,7 +144,7 @@ function enterGame() {
 function renderHeader() {
   const view = T.stView; if (!view) return;
   const waiting = view.phase === 'waiting';
-  const sig = [view.id, view.phase, view.day, view.round, view.winner || '', view.roomName || '',
+  const sig = [view.readyIds?.length,view.id, view.phase, view.day, view.round, view.winner || '', view.roomName || '',
     view.script?.name || '', view.waiting?.canStart ? 1 : 0, view.waiting?.minPlayers ?? '',
     (view.grimoire || []).length, waiting ? 1 : 0].join('|');
   if (T.headerSig === sig) return;
@@ -145,7 +154,8 @@ function renderHeader() {
   setText('tRoomMeta', `房间 ${view.id} · 第 ${view.round || 1} 局 · ${view.script?.name || ''}`);
   $id('tAddBot').classList.toggle('hidden', !waiting);
   $id('tFillBots').classList.toggle('hidden', !waiting);
-  $id('tStart').classList.toggle('hidden', !waiting);
+  if(view.readyIds)$id('tRoomMeta').textContent+=' · 纯 AI'+(waiting?' · 已准备 '+view.readyIds.length+'/'+view.waiting.capacity:'');
+  $id('tStart').classList.toggle('hidden', !waiting||!!view.readyIds);
   $id('tStart').disabled = !(waiting && view.waiting?.canStart);
   $id('tStart').textContent = waiting && !view.waiting?.canStart
     ? `开始游戏（需 ${view.waiting?.minPlayers ?? view.script?.minPlayers} 人）`
@@ -175,7 +185,7 @@ function renderEntries() {
     return {
       id: p.id, seat: p.seat, name: p.name, remark: p.remark || '', isBot: !!p.isBot,
       alive: p.alive !== false, hasToken: !!token,
-      sub: `${p.isBot ? '机器人' : '真人玩家'} · ${waiting ? '已入座' : (p.alive === false ? '已死亡' : '存活')}${p.remark ? ' · 备注：' + p.remark : ''}`,
+      sub: `${p.isBot ? '机器人' : '真人玩家'} · ${waiting ? (view.readyIds?(view.readyIds.includes(p.id)?'已准备':'未准备'):'已入座') : (p.alive === false ? '已死亡' : '存活')}${p.remark ? ' · 备注：' + p.remark : ''}`,
       href: token ? playerUrl(view, token) : ''
     };
   });
@@ -201,9 +211,11 @@ function renderEntries() {
 
 /* ---------------- 轻量校准：只同步控制条与入口列表，数据没变不重绘 ---------------- */
 async function refreshST() {
+  const requested=T.gameId;
   if (!T.gameId || !T.stKey) return;
   try {
     const j = await api(`/api/games/${T.gameId}/st?key=${encodeURIComponent(T.stKey)}`);
+    if(requested!==T.gameId)return;
     const wasHidden = $id('tGame').classList.contains('hidden');
     T.stView = j.view;
     if (wasHidden && T.session) enterGame(); else { renderHeader(); renderEntries(); }
@@ -275,6 +287,50 @@ $id('tNewRoom').onclick = () => {
 $id('tCopyST').onclick = () => { if (T.stLink) copyText(new URL(T.stLink, location.href).href); };
 
 /* ---------------- 初始化 ---------------- */
+let roomVersion=0;
+async function loadRooms(){
+  if(!T.session&&!T.authOff)return;
+  const version=++roomVersion;
+  const list=$id('roomList');
+  try{
+    const {rooms}=await api('/api/rooms');
+    if(version!==roomVersion)return;
+    const sig=JSON.stringify([rooms,T.gameId]);
+    if(list.dataset.sig===sig&&list.childNodes.length)return;
+    list.dataset.sig=sig;
+    setText('roomTotal',rooms.length);
+    list.textContent=rooms.length?'':'暂无房间，创建后会显示在这里。';
+    for(const r of rooms){
+      const row=document.createElement('div'),info=document.createElement('div'),del=document.createElement('button');
+      row.className='row';
+      row.style.cssText='padding:12px 0;border-top:1px solid #b4935c40';
+      info.style.cssText='flex:1;min-width:140px;overflow-wrap:anywhere;white-space:pre-line;line-height:1.7';
+      info.textContent=(r.id===T.gameId?'【当前】':'')+(r.name||'未命名房间')+' · '+r.id+'\n'+(r.script||'')+' · '+(r.auto?'自动主持':'普通房间')+' · '+({waiting:'等待入座',night:'夜晚',day:'白天',ended:'已结束'}[r.phase]||r.phase)+' · '+r.joined+'/'+r.capacity+' 人';
+      del.className='btn btn-danger btn-sm';del.textContent='删除房间';
+      del.onclick=async()=>{
+        if(!confirm('永久删除 '+(r.name||'房间')+'（'+r.id+'）？所有玩家将断开，进度无法恢复。'))return;
+        del.disabled=true;
+        try{
+          await api('/api/games/'+encodeURIComponent(r.id)+'/close','POST',{});
+          if(T.gameId===r.id){
+            stopPolling();T.gameId=T.stKey=T.entriesSig=T.headerSig='';T.stView=null;
+            localStorage.removeItem('ct_test_room');localStorage.removeItem('ct_test_key');
+            setScreens();renderScript();
+          }
+          toast('房间已删除');
+        }catch(e){toast(e.message)}
+        finally{del.disabled=false;loadRooms()}
+      };
+      row.append(info,del);list.append(row);
+    }
+  }catch(e){
+    if(version!==roomVersion)return;
+    if(e.code==='ST_AUTH')return showLogin(e.message);
+    list.dataset.sig='';list.textContent='房间加载失败，请刷新重试';
+  }
+}
+$id('refreshRooms').onclick=loadRooms;
+setInterval(()=>{if(!document.hidden)loadRooms()},5000);
 (async function init() {
   try {
     await loadConfig();

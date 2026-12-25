@@ -37,6 +37,10 @@
   <!-- 创建测试房间 -->
   <section id="tSetup" class="card hidden">
     <div class="card-head"><h2>1. 创建测试房间</h2><span class="pill gold">先选板子 → 再选人数</span></div>
+    <label class="t-field" style="margin-bottom:12px">说书人模式
+      <select id="hostMode" class="input"><option value="human">真人配合 · 手动开局</option><option value="ai">纯 AI · 全员准备后自动开局</option></select>
+    </label>
+    <p id="aiHint" class="hint hidden">暗流涌动 · 先请真人通过房间号入座，再用机器人补满空位。机器人默认准备，全部为机器人时满座即开局。</p>
     <div class="t-setup-grid">
       <label class="t-field"><span>板子</span><select id="tScript" class="input"></select></label>
       <label class="t-field"><span>人数（容量）</span>
@@ -92,6 +96,10 @@
         <div id="tBotsEmpty" class="t-empty">还没有机器人：点上方「+ 添加机器人」或「机器人补满空位」，然后点对应入口进入他的页面。</div>
       </div>
     </div>
+  </section>
+  <section class="card hidden" id="roomPanel" style="margin-top:16px">
+    <div class="card-head"><h2>全部房间 · <span id="roomTotal">0</span></h2><button class="btn btn-sm" id="refreshRooms">刷新</button></div>
+    <div id="roomList" aria-live="polite"></div>
   </section>
 </main>
 

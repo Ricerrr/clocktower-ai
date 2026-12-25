@@ -91,12 +91,12 @@ function roundTable(players, opts = {}) {
       p.alignment === 'evil' && opts.showAlignment ? 'evil' : ''].filter(Boolean).join(' ');
     // 说书人端 showRole 显示真实角色；玩家端只有邪恶队友会带 roleName（直接显示队友角色），其余显示座号/状态
     const sub = opts.showRole ? (p.roleName || '')
-      : (p.roleName ? p.roleName : (p.alive === false ? '死亡' : (isSelf ? '你' : `座 ${p.seat}`)));
+      : (p.roleName ? p.roleName : (p.alive === false ? '死亡' : (isSelf ? '你' : '')));
     const title = [p.name, p.remark ? `备注：${p.remark}` : ''].filter(Boolean).join(' · ');
     return `<button class="${cls}" data-seat-id="${esc(p.id)}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%;width:${size}px;height:${size}px" title="${esc(title)}">
       <span class="rs-num">${p.seat}</span>
       <span class="rs-name">${esc(p.name)}</span>
-      <span class="rs-sub">${esc(sub)}</span>
+      ${sub ? `<span class="rs-sub">${esc(sub)}</span>` : ''}
     </button>`;
   }).join('');
   return `<div class="round-table" style="min-height:${opts.minHeight || 360}px">

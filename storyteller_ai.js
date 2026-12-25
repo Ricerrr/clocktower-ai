@@ -160,7 +160,7 @@ class StorytellerAI {
     const model = process.env.BOTC_LLM_MODEL || 'gpt-4o-mini';
     const userPrompt = `当前上下文（已按权限裁剪为 JSON）：\n${JSON.stringify(ctx, null, 2)}\n\n问题：${question}`;
     const r = await fetch(baseUrl.replace(/\/$/, '') + '/chat/completions', {
-      method: 'POST',
+      method: 'POST', signal: AbortSignal.timeout(10000),
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
       body: JSON.stringify({ model, temperature: 0.3, messages: [
         { role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }
@@ -178,7 +178,7 @@ class StorytellerAI {
     this.remember(gameId, snap.self?.name || '玩家', q, { route: meta.route });
     this.remember(gameId, 'AI', String(answer).slice(0, 300), { route: meta.route });
     return {
-      blocked: false, answer, memory: this.snapshot(gameId), knowledgeHits: 0,
+      blocked: false, answer, knowledgeHits: 0,
       route: meta.route, source: meta.source, usedAI: !!meta.usedAI, deterministic: !!meta.deterministic,
       bypassApproval: !!meta.bypassApproval, msgKind: meta.msgKind || 'answer', skill: !!meta.skill
     };
@@ -188,7 +188,7 @@ class StorytellerAI {
   async answer({ gameId, playerId, isST, question }) {
     const g = E.getGame(gameId);
     if (!g) throw new Error('房间不存在');
-    const q = String(question || '').trim();
+    const q = String(question || '').trim().slice(0,500);
     if (!q) throw new Error('问题不能为空');
 
     // 输入层：防套话 / 注入检测
@@ -209,7 +209,9 @@ class StorytellerAI {
       const snap = E.getAiSnapshot(g, null, true);
       const hits = this.retrieve(q, 4);
       let answer = null, usedAI = false;
-      if (process.env.BOTC_LLM_API_KEY) {
+      const compact=await require('./host_rules').reply(g,q,true);
+      if(compact){answer=compact.text;usedAI=compact.used}
+      else if (process.env.BOTC_LLM_API_KEY&&!require('./dealer').status().enabled) {
         try {
           const llm = await this.callLLM({ mode: 'storyteller_console', snapshot: snap, knowledge: hits.map(h => h.data) }, q, ST_SYSTEM_PROMPT);
           if (llm) { answer = llm; usedAI = true; }
@@ -232,7 +234,7 @@ class StorytellerAI {
     const localSkill = E.LOCAL_SKILLS[shownId] || null;
 
     // 1) 角色技能查询：本地确定性结算，不经 AI，直接给该角色应得的信息
-    if (localSkill && (SKILL_QUERY_KW[shownId]?.test(q) || GENERIC_SKILL_RE.test(q))) {
+    if (localSkill && !/(规则|怎么|如何|可以|能否)/.test(q) && (SKILL_QUERY_KW[shownId]?.test(q) || GENERIC_SKILL_RE.test(q))) {
       const r = E.answerSkillQuery(g, playerId);
       return this.finishPlayer(gameId, snap, q, r.text, {
         route: 'skill', source: 'local-skill', deterministic: true, bypassApproval: true, msgKind: 'info', skill: true
@@ -248,7 +250,7 @@ class StorytellerAI {
     }
 
     // 3) 本场公开记录（谁用了技能 / 谁被提名 / 投票结果 / 死亡）
-    if (RECORD_RE.test(q)) {
+    if (RECORD_RE.test(q)&&!/(规则|怎么|如何|可以|能否|为什么|几票)/.test(q)) {
       const answer = E.answerRecordQuery(g, playerId, q);
       return this.finishPlayer(gameId, snap, q, answer, {
         route: 'record', source: 'local-record', deterministic: true, bypassApproval: false, msgKind: 'answer'
@@ -272,7 +274,9 @@ class StorytellerAI {
       selfRole: snap.self.role, localSkill: snap.self.localSkill
     };
     let answer = null, usedAI = false;
-    if (process.env.BOTC_LLM_API_KEY) {
+    const compact=await require('./host_rules').reply(g,q);
+    if(compact){answer=compact.text;usedAI=compact.used}
+    else if (process.env.BOTC_LLM_API_KEY&&!require('./dealer').status().enabled) {
       try {
         const llm = await this.callLLM({ ...rulesCtx, knowledge: hits.map(h => (h.kind === 'role'
           ? { name: h.data.name, en: h.data.en, type: h.data.type, ability: h.data.ability, notes: h.data.notes, misinfoFormat: h.data.misinfoFormat }

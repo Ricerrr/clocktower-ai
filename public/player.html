@@ -8,27 +8,33 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="dual.css">
   <link rel="stylesheet" href="mobile.css">
+<link rel="stylesheet" href="dusk.css">
 </head>
 <body class="m-body">
-<div id="notif" class="notif"></div>
+<div hidden id="autoStatus"></div><div id="notif" class="notif"></div>
 
 <!-- ================= 加入房间 ================= -->
 <section id="screenJoin" class="m-screen hidden">
   <div class="m-page active" style="display:block">
     <div class="join-hero">
       <div class="brand-mark">✦</div>
-      <h1>染 · 钟楼谜团</h1>
-      <p>输入名字，进入说书人的圆桌房间</p>
+      <div class="folio">✦　TROUBLE BREWING　✦</div><h1>暗流涌动</h1>
+      <p>染 · 钟楼谜团　 /　5–15 人</p>
     </div>
     <div class="m-card">
-      <label class="field-label">房间号</label>
-      <input id="inRoom" class="input" placeholder="例如：G1abc…" autocapitalize="off" autocomplete="off">
-      <label class="field-label">你的名字（其他玩家会看到，也是你的座位账号）</label>
-      <input id="inName" class="input" placeholder="例如：阿岚" maxlength="16" autocomplete="off">
+      <details id="autoOptions"><summary>创建自动主持局</summary>
+<label>总席位<select id="autoSeats"></select></label>
+<label>真人数（其余自动补位）<select id="autoHumans"></select></label>
+<label>节奏<select id="autoSpeed"><option value="fast">快速 · 每人 10 秒</option><option value="normal">好友 · 每人 60 秒</option></select></label>
+<p class="hint">真人到齐后自动发牌。独自试玩选 1 名真人。</p></details>
+<label id="roomLabel" class="field-label">房间号</label>
+      <input id="inRoom" class="input" placeholder="输入朋友分享的房间号" autocapitalize="off" autocomplete="off">
+      <label class="field-label">昵称</label>
+      <input id="inName" class="input" placeholder="输入你的名字" maxlength="16" autocomplete="off">
       <label class="field-label">座位密码（4-8 位数字）</label>
-      <input id="inPin" class="input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="首次进入请设置；换手机登录要用「名字 + 这个密码」" autocomplete="off">
+      <input id="inPin" class="input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="首次入座请设置密码" autocomplete="off">
       <button id="joinBtn" class="btn btn-accent m-big-btn">进入房间</button>
-      <p class="hint">每个座位 = 名字 + 你自己的数字密码。别人只知道你的名字也进不了你的座位；同一台手机会记住登录，不需要重复输入。</p>
+      <p class="hint">再次入座时，请使用原昵称和座位密码。</p>
     </div>
   </div>
 </section>
@@ -44,6 +50,7 @@
       <div class="waiting-dots"><i></i><i></i><i></i></div>
       <h2 id="waitingTitle">等待说书人开始游戏</h2>
       <p id="waitingSub"></p>
+      <button id="readyBtn" class="btn btn-accent hidden">准备</button>
       <button id="waitSheetBtn" class="btn btn-accent">查看本局板子</button>
     </div>
     <div class="m-card">
@@ -85,18 +92,17 @@
     <!-- 中：圆桌 + 自己的角色/阵容 + 我的行动 + 快捷公聊 -->
     <section id="pageP4Table" class="m-page active">
       <div id="myRoleCompact" class="my-role-panel"></div>
-      <div id="actionBar"></div>
+      <div class="turn-strip"><div id="timerBar"></div><div id="actionBar"></div></div>
       <div id="nightActionBox" class="night-action-card hidden"></div>
-      <div id="timerBar"></div>
       <div class="m-card">
         <div class="m-card-head"><h2>圆桌</h2><span class="pill">你在最下方</span></div>
         <div id="roundTable" class="round-table"></div>
-        <p class="hint" style="margin:4px 0 0">点其他玩家可私聊他或发起提名。</p>
+        <p class="hint" style="margin:4px 0 0">点选座位可私聊或提名。</p>
       </div>
       <div class="m-card">
         <div class="m-card-head"><h2>快捷发言</h2><span class="pill">公聊</span></div>
-        <div class="quick-chat" style="margin-top:0">
-          <input id="quickInput" class="input" placeholder="直接对所有人说话…">
+        <div id="townFeed" aria-label="最近公聊"></div><div class="quick-chat" style="margin-top:0">
+          <input id="quickInput" class="input" placeholder="向全镇发言…">
           <button id="quickSend" class="btn btn-accent btn-sm">发送</button>
         </div>
       </div>
@@ -148,5 +154,6 @@
 
 <script src="shared.js"></script>
 <script src="player.js"></script>
+<script src="voice.js"></script>
 </body>
 </html>
