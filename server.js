@@ -535,7 +535,11 @@ app.post('/api/games/:id/approvals/propose', wrap(async (req, res) => {
   const question = String(req.body.question || '').trim().slice(0, 600);
   if (!question) throw new Error('内容不能为空');
   const ai = await AI.answer({ gameId: g.id, playerId, isST: false, question });
-  const item = E.proposeApproval(g, playerId, kind, question, ai.answer, { blocked: ai.blocked, reason: ai.reason, route: ai.route });
+  const p = g.players.find(x => x.id === playerId);
+  const draft = kind === 'ability'
+    ? `【待说书人裁定】${p.seat}号 ${p.name} 申请使用能力：${question}`
+    : ai.answer;
+  const item = E.proposeApproval(g, playerId, kind, question, draft, { blocked: ai.blocked, reason: ai.reason, route: ai.route });
   if (kind === 'ability') {
     E.addSkillEvent(g, { playerId, label: '申请使用能力', detail: question, needsST: true, auto: false });
     E.persist();

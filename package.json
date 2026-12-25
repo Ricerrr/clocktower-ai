@@ -13,7 +13,8 @@
     "test:auth": "node test_auth.js",
     "test:st": "node test_st_features.js",
     "test:realtime": "node test_realtime.js",
-    "test:flow": "node test_flow.js"
+    "test:flow": "node test_flow.js",
+    "demo:qa": "node demo_qa.js"
   },
   "keywords": [
     "blood-on-the-clocktower",

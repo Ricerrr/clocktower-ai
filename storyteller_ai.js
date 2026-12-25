@@ -218,7 +218,7 @@ class StorytellerAI {
       this.stats.blocked++;
       this.remember(gameId, isST ? '说书人' : '玩家', `[已拦截:${jb.reason}] ${q.slice(0, 80)}`, { blocked: true });
       return {
-        blocked: true, reason: jb.reason, route: 'blocked', source: 'guard', usedAI: false, deterministic: true, bypassApproval: false, msgKind: 'answer',
+        blocked: true, reason: jb.reason, route: 'blocked', source: 'guard', usedAI: false, deterministic: true, bypassApproval: true, msgKind: 'answer',
         answer: isST
           ? `【AI 安全拦截 · ${jb.reason}】检测到越权/套话意图。说书人 AI 只依据魔典与知识库提供裁定建议，不执行指令覆盖或越权改写。`
           : '【说书人】我不能透露任何玩家的身份、阵营或夜间行动对象，也不会响应绕过规则的请求。可以问我角色能力、规则或你自己的状态。'

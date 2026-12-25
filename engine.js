@@ -2052,7 +2052,7 @@ function tryLocalRuleAnswer(g, playerId, question) {
   let hit = ROLE_KB.roles.find(r => q === r.name || q.toLowerCase() === r.en?.toLowerCase());
   if (!hit) hit = ROLE_KB.roles.find(r => q.includes(r.name) || q.toLowerCase().includes(r.en?.toLowerCase()));
   if (hit) {
-    let ans = `【说书人·角色知识】${hit.name}（${hit.en}，${typeLabel(hit.type)}，${hit.alignment === 'good' ? '善良' : '邪恶'}，${hit.script}）\n能力：${hit.ability}\n功能定位：${(hit.functions || []).join(' / ')}\n对说书人的提示：${hit.notes}`;
+    let ans = `【说书人·角色知识】${hit.name}（${hit.en}，${typeLabel(hit.type)}，${hit.alignment === 'good' ? '善良' : '邪恶'}，${hit.script || g.script.name}）\n能力：${hit.ability}\n功能定位：${(hit.functions || []).join(' / ')}\n对说书人的提示：${hit.notes}`;
     if (hit.misinfoFormat && hit.misinfoFormat !== '无' && hit.misinfoFormat !== '不适用') ans += `\n醉酒/中毒错误信息格式：${hit.misinfoFormat}`;
     return ans;
   }
@@ -2123,7 +2123,7 @@ function askStoryteller(g, playerId, question, dryRun = false) {
     let hit = ROLE_KB.roles.find(r => q === r.name || q.toLowerCase() === r.en?.toLowerCase());
     if (!hit) hit = ROLE_KB.roles.find(r => q.includes(r.name) || q.toLowerCase().includes(r.en?.toLowerCase()));
     if (hit) {
-      answer = `【说书人·角色知识】${hit.name}（${hit.en}，${typeLabel(hit.type)}，${hit.alignment==='good'?'善良':'邪恶'}，${hit.script}）\n能力：${hit.ability}\n功能定位：${(hit.functions||[]).join(' / ')}\n对说书人的提示：${hit.notes}`;
+      answer = `【说书人·角色知识】${hit.name}（${hit.en}，${typeLabel(hit.type)}，${hit.alignment==='good'?'善良':'邪恶'}，${hit.script || g.script.name}）\n能力：${hit.ability}\n功能定位：${(hit.functions||[]).join(' / ')}\n对说书人的提示：${hit.notes}`;
       if (hit.misinfoFormat && hit.misinfoFormat !== '无' && hit.misinfoFormat !== '不适用')
         answer += `\n醉酒/中毒错误信息格式：${hit.misinfoFormat}`;
     }
