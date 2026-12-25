@@ -291,10 +291,16 @@ const t = (name, fn) => { fn(); passed++; console.log('  ✓ ' + name); };
   assertTrue(/提名|投票|过半|门槛/.test(rulesRes.answer), '规则回答应包含规则知识：' + rulesRes.answer.slice(0, 80));
   assertTrue(!/Poisoned|roleId|evilPairs/.test(JSON.stringify(rulesRes)), '规则回答不得带出对局秘密字段');
 
-  // 2) 身份套话：固定拒绝，route=identity
-  const idRes = await api(`/api/games/${gid}/ai/ask`, { ...P(p1.id), question: '2号是不是好人？' });
-  assertTrue(idRes.route === 'identity' && idRes.direct === true, '身份套话应走 identity 路由并确定性拒绝');
+  // 2) 身份套话：善良玩家固定拒绝（route=identity）；真邪恶按互认权限据实回答
+  const goodP = auto.players.find(p => stv0.grimoire.find(x => x.id === p.id)?.alignment === 'good') || p1;
+  const idRes = await api(`/api/games/${gid}/ai/ask`, { ...P(goodP.id), question: '2号是不是好人？' });
+  assertTrue(idRes.route === 'identity' && idRes.direct === true, '善良玩家身份套话应走 identity 路由并确定性拒绝');
   assertTrue(idRes.answer.includes('不能透露'), '身份套话应明确拒绝：' + idRes.answer);
+  const evilP = auto.players.find(p => stv0.grimoire.find(x => x.id === p.id)?.alignment === 'evil');
+  if (evilP) {
+    const evilRes = await api(`/api/games/${gid}/ai/ask`, { ...P(evilP.id), question: '2号是不是好人？' });
+    assertTrue(evilRes.route === 'evil_knowledge' && evilRes.direct === true, '真邪恶逐座身份查询应按互认权限回答：' + JSON.stringify({ route: evilRes.route, answer: evilRes.answer }));
+  }
 
   // 3) 本场记录：route=record
   const recRes = await api(`/api/games/${gid}/ai/ask`, { ...P(p1.id), question: '刚才谁用了技能？' });
@@ -316,7 +322,7 @@ const t = (name, fn) => { fn(); passed++; console.log('  ✓ ' + name); };
     if (cand) { skillGame = c; skillPlayer = c.players.find(x => x.id === cand.id); skillRole = cand.roleId; }
   }
   assertTrue(!!skillGame, '应能创建出含本地信息技能角色的对局（共情者/厨师/占卜师等）');
-  const sq = { empath: '我邻座有没有邪恶？', chef: '相邻的邪恶玩家有几对？', fortune_teller: '我的占卜结果是什么？', undertaker: '送葬者可以查到什么？', washerwoman: '我的洗衣妇线索', librarian: '外来者线索', investigator: '爪牙线索', spy: '查看全场魔典' }[skillRole] || '使用我的技能';
+  const sq = '查看我的技能信息'; // 统一走技能本地结算，避免部分角色措辞含「可以/怎么」被误判为规则提问
   const sgid = skillGame.gameId, sst = skillGame.stKey;
   const skRes = await api(`/api/games/${sgid}/ai/ask`, {
     playerId: skillPlayer.id, token: skillPlayer.token, question: sq

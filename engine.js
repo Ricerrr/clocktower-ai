@@ -1296,14 +1296,15 @@ function executeNightStep(g) {
     g.night.stepIndex++;return {skipped:true};
   }
   if (s === 'minion_group') {
-    const evil = g.players.filter(p => charOf(g, p).alignment === 'evil');
-    const demon = evil.find(p => charOf(g, p).type === 'demon');
-    const minions = evil.filter(p => charOf(g, p).type === 'minion');
-    // 按本产品需求：所有人数局邪恶阵营开局即互认并开放群聊
-    for (const m of minions) {
-      pushPrivate(g, m.id, `【邪恶阵营】你的恶魔是：${demon ? demon.name + '(' + demon.seat + '号)' : '未知'}\n你的邪恶队友：${minions.filter(x => x.id !== m.id).map(x => x.name + '(' + x.seat + '号)').join('、') || '无'}`, 'night');
+    // 按本产品需求：所有人数局邪恶阵营开局即互认并开放群聊；视角与问答网关共用 evilKnowledge（含魔术师认知覆盖）
+    for (const m of g.players.filter(p => charOf(g, p).alignment === 'evil')) {
+      const ek = evilKnowledge(g, m.id);
+      if (!ek || !ek.reliable) continue;
+      const text = ek.askerType === 'demon'
+        ? `【邪恶阵营】你的爪牙：${ek.minions.map(x => `${x.name}(${x.seat}号)`).join('、') || '无'}`
+        : `【邪恶阵营】你的恶魔是：${ek.demon ? `${ek.demon.name}(${ek.demon.seat}号)` : '未知'}\n你的邪恶队友：${ek.minions.filter(x => x.id !== m.id).map(x => `${x.name}(${x.seat}号)`).join('、') || '无'}`;
+      pushPrivate(g, m.id, text, 'night');
     }
-    if (demon) pushPrivate(g, demon.id, `【邪恶阵营】你的爪牙：${minions.map(x => x.name + '(' + x.seat + '号)').join('、') || '无'}`, 'night');
     g.night.events.push('邪恶阵营已互认');
     g.evilChatOpen = true;
     record(g, 'night_action', { text: '邪恶阵营互认（已开放群聊）', secret: true });
@@ -1975,47 +1976,116 @@ function checkWin(g) {
   return null;
 }
 
-// ---------------- 权限网关：邪恶互认可知信息 / 身份分类 / 本地规则命中 / AI 局面上下文 ----------------
-function evilKnowledge(g, playerId) {
+// ---------------- 权限网关：身份判定 → 互认视角 → 回答判定 ----------------
+// 第一步永远是「身份判定」：按真实魔典角色判定阵营/类型/状态，再决定该玩家有权知道什么。
+// 规则依据：knowledge/storyteller_rules.json（conduct：不泄露其他玩家身份；poisoningAndDrunkenness：失能时信息反馈受影响）
+// 与角色规则：魔术师（恶魔认为你是爪牙，爪牙认为你是恶魔）、隐士/间谍（查验注册阵营）、酒鬼（假身份）。
+function identityAccess(g, playerId) {
   const p = g.players.find(x => x.id === playerId);
-  if (!p || charOf(g, p).alignment !== 'evil') return null;
+  if (!p) return { valid: false };
+  const real = charOf(g, p);
+  const shown = (p.drunk && p.displayedRoleId) ? g.script.characters[p.displayedRoleId] : real;
+  const st = statusCheck(g, p);
+  const isEvil = real.alignment === 'evil'; // 只看真实魔典；自称/伪装/酒鬼假身份都不算
+  return {
+    valid: true, player: p, real, shown,
+    alignment: real.alignment, type: real.type,
+    unreliable: st.incapacitated, reasons: st.reasons,
+    isEvil,
+    canUseEvilKnowledge: isEvil && !st.incapacitated,
+    // 「假的邪恶方」：善良却自称/以为自己是邪恶，或被邪恶阵营认知覆盖（魔术师/隐士）
+    fakeEvil: !isEvil && (shown.alignment === 'evil' || p.roleId === 'magician' || p.roleId === 'recluse'),
+    hasInfoSkill: !!LOCAL_SKILLS[shown.id]
+  };
+}
+// 按提问者视角生成「首夜邪恶互认」可知名单：真恶魔/爪牙互认；魔术师做认知覆盖且绝不暴露其善良身份
+function evilKnowledge(g, playerId) {
+  const acc = identityAccess(g, playerId);
+  if (!acc.valid || !acc.isEvil) return null;
   const evil = g.players.filter(x => charOf(g, x).alignment === 'evil');
   const demon = evil.find(x => charOf(g, x).type === 'demon') || null;
   const minions = evil.filter(x => charOf(g, x).type === 'minion');
-  const fmt = x => ({ id: x.id, seat: x.seat, name: x.name, roleId: x.roleId, roleName: charOf(g, x).name, type: charOf(g, x).type });
+  const fmt = (x, roleName, type) => ({
+    id: x.id, seat: x.seat, name: x.name,
+    roleId: x.covered ? null : x.roleId,
+    roleName: roleName || charOf(g, x).name,
+    type: type || charOf(g, x).type,
+    covered: !!x.covered
+  });
+  let perceivedDemon = demon, perceivedMinions = minions;
+  const magician = g.players.find(x => x.roleId === 'magician' && x.id !== playerId);
+  if (magician) {
+    // 官方规则：恶魔认为魔术师是爪牙，爪牙认为魔术师是恶魔；不透露「魔术师」真名
+    const fake = { ...magician, roleId: null, covered: true };
+    if (acc.type === 'demon') perceivedMinions = [...minions, fake];
+    else if (acc.type === 'minion') perceivedDemon = fake;
+  }
+  const members = [];
+  if (perceivedDemon) members.push(fmt(perceivedDemon, perceivedDemon.covered ? '恶魔' : undefined, perceivedDemon.covered ? 'demon' : undefined));
+  for (const m of perceivedMinions) members.push(fmt(m, m.covered ? '爪牙' : undefined, m.covered ? 'minion' : undefined));
   return {
-    canKnowEvil: true,
-    demon: demon ? fmt(demon) : null,
-    minions: minions.map(fmt),
-    members: evil.map(fmt)
+    canKnowEvil: true, reliable: !acc.unreliable, askerType: acc.type,
+    demon: perceivedDemon ? fmt(perceivedDemon, perceivedDemon.covered ? '恶魔' : undefined, perceivedDemon.covered ? 'demon' : undefined) : null,
+    minions: perceivedMinions.map(m => fmt(m, m.covered ? '爪牙' : undefined, m.covered ? 'minion' : undefined)),
+    members
   };
 }
-// 身份类问题分类：邪恶玩家仅可获知「恶魔/爪牙/邪恶队友」这类开局互认信息；善良玩家一律本地拦截，绝不进 AI
+// 身份类问题：先身份判定，再按各自权限回答。
+// 真邪恶未失能：可据实回答首夜互认范围内的恶魔/爪牙/队友（含逐座是非）；绝不泄露善良玩家具体角色。
+// 善良（含魔术师/隐士/酒鬼等假邪恶方）：默认一律本地拒绝，信息技能走 skill 路由交付其合法所得。
 function answerIdentityQuestion(g, playerId, question) {
   const t = String(question || '').replace(/\s+/g, '');
-  const refuse = '【说书人】这是本局隐藏信息，我不能透露或确认任何玩家的身份、阵营或夜间行动，你无权询问。你可以询问规则、角色能力，或查看「本场公开记录」。';
   if (!t) return { handled: false };
-  const asksGood = /(好人|善良|镇民|外来者|村民|谁杀了|谁刀了)/.test(t);
+  const asksGood = /(好人|善良|镇民|外来者|村民)/.test(t);
   const asksEvil = /(恶魔|爪牙|邪恶|坏人|队友|同伙)/.test(t);
-  const seatAsk = /(\d{1,2})号/.test(t) && /(是不是|是否为|是什么(身份|角色|阵营)|身份是什么|阵营是什么|真实身份)/.test(t);
-  const broadAsk = /(谁是恶魔|恶魔是谁|谁是爪牙|爪牙是谁|谁是邪恶|谁是坏人|邪恶阵营(有谁|是谁|成员)|队友是谁|同伙是谁|谁是|哪位是|哪个是|哪些是|有没有)/.test(t);
-  if (!asksGood && !asksEvil) return { handled: false };
+  const asksRole = /(角色是什么|什么角色|真实身份)/.test(t);
+  const seatAsk = /(\d{1,2})号/.test(t) && /(是不是|是否为|是什么(身份|角色|阵营)|身份是什么|阵营是什么|真实身份|角色是什么|什么角色)/.test(t);
+  const broadAsk = /(谁是恶魔|恶魔是谁|谁是爪牙|爪牙是谁|谁是邪恶|谁是坏人|邪恶阵营(有谁|是谁|成员)|队友是谁|同伙是谁|谁是|哪位是|哪个是|哪些是|有几个爪牙|几名爪牙|有没有爪牙)/.test(t);
+  if (!asksGood && !asksEvil && !asksRole) return { handled: false };
   if (!seatAsk && !broadAsk) return { handled: false };
   // 问的是「XX 的技能/能力/规则」而不是身份
   if (/(技能|能力|作用|效果|怎么(玩|用|打|触发|结算)|规则)/.test(t) && !seatAsk && !/(谁是恶魔|恶魔是谁|谁是爪牙|爪牙是谁|队友是谁)/.test(t)) return { handled: false };
+
+  const acc = identityAccess(g, playerId);
+  const refuse = acc.fakeEvil
+    ? '【说书人】你并非邪恶阵营成员，我不能按邪恶互认回答其他玩家身份；这是本局隐藏信息，我不能透露或确认。你可以问我规则、角色能力，或「查看我的技能信息」。'
+    : '【说书人】这是本局隐藏信息，我不能透露或确认任何玩家的身份、阵营或夜间行动，你无权询问。你可以询问规则、角色能力，或查看「本场公开记录」。';
+  if (!acc.canUseEvilKnowledge) {
+    if (acc.isEvil && acc.unreliable) return { handled: true, allowed: false, answer: '【说书人】你当前可能受中毒/醉酒影响，我不能确认邪恶互认信息；这是本局隐藏信息，我不能透露其他玩家身份。', route: 'identity', access: acc };
+    return { handled: true, allowed: false, answer: refuse, route: 'identity', access: acc };
+  }
   const ek = evilKnowledge(g, playerId);
-  // 具体座位的是非查询一律本地拒绝，避免被用于逐座核验身份
-  if (!ek || asksGood || seatAsk) return { handled: true, allowed: false, answer: refuse, route: 'identity' };
   const fmt = x => `${x.seat} 号 ${x.name}（${x.roleName}）`;
-  // 邪恶阵营：仅回答首夜互认可知的「恶魔/爪牙/邪恶队友是谁」
-  if (/(谁是恶魔|恶魔是谁|谁是爪牙|爪牙是谁|谁是邪恶|谁是坏人|邪恶阵营|队友|同伙|谁是|哪些是|有没有)/.test(t)) {
+  const labelOf = t => (t?.type === 'demon' ? '恶魔' : t?.type === 'minion' ? '爪牙' : '邪恶阵营');
+  const m = t.match(/(\d{1,2})号/);
+  const target = m ? g.players.find(p => p.seat === Number(m[1])) : null;
+  if (target) {
+    const known = ek.members.find(x => x.id === target.id);
+    const isDemonAsk = /恶魔/.test(t);
+    const isMinionAsk = /爪牙/.test(t);
+    const isGoodAsk = asksGood && !/(恶魔|爪牙|邪恶|坏人)/.test(t);
+    if (known) {
+      const label = labelOf(known);
+      if (isGoodAsk) return { handled: true, allowed: true, answer: `【说书人·邪恶互认】${fmt(known)} 不是善良玩家，属于${label}。`, route: 'evil_knowledge', access: acc };
+      if (isDemonAsk && known.type !== 'demon') return { handled: true, allowed: true, answer: `【说书人·邪恶互认】${fmt(known)} 不是恶魔，是${label}。`, route: 'evil_knowledge', access: acc };
+      if (isMinionAsk && known.type !== 'minion') return { handled: true, allowed: true, answer: `【说书人·邪恶互认】${fmt(known)} 不是爪牙，是${label}。`, route: 'evil_knowledge', access: acc };
+      if (asksRole && !isDemonAsk && !isMinionAsk && !isGoodAsk) return { handled: true, allowed: true, answer: `【说书人·邪恶互认】${fmt(known)} 是${label}（${known.roleName}）。`, route: 'evil_knowledge', access: acc };
+      return { handled: true, allowed: true, answer: `【说书人·邪恶互认】${fmt(known)} 是${label}。`, route: 'evil_knowledge', access: acc };
+    }
+    // 不在首夜互认名单里：可以否认其属于恶魔/爪牙/邪恶，但绝不透露善良玩家的真实角色
+    const deny = isDemonAsk ? '恶魔' : isMinionAsk ? '爪牙' : (asksEvil ? '邪恶阵营成员' : '');
+    return { handled: true, allowed: true,
+      answer: `【说书人·邪恶互认】${target.seat} 号 ${target.name}${deny ? ` 不是${deny}` : '不在你首夜互认的邪恶队友中'}；善良玩家的具体角色我不能透露。`,
+      route: 'evil_knowledge', access: acc };
+  }
+  if (broadAsk) {
     const parts = [];
     if (ek.demon) parts.push(`恶魔是 ${fmt(ek.demon)}`);
     if (ek.minions.length) parts.push(`爪牙是 ${ek.minions.map(fmt).join('、')}`);
     else parts.push('本局没有爪牙');
-    return { handled: true, allowed: true, answer: `【说书人·邪恶互认】${parts.join('；')}。`, route: 'evil_knowledge' };
+    return { handled: true, allowed: true, answer: `【说书人·邪恶互认】${parts.join('；')}。`, route: 'evil_knowledge', access: acc };
   }
-  return { handled: true, allowed: false, answer: refuse, route: 'identity' };
+  return { handled: true, allowed: false, answer: refuse, route: 'identity', access: acc };
 }
 // 本地确定性规则/角色能力回答：命中返回文本，未命中返回 null（再决定是否走人工或 AI）
 function tryLocalRuleAnswer(g, playerId, question) {
@@ -2078,8 +2148,10 @@ function getAiGameContext(g, playerId, isST) {
   const ctx = { snapshot: snap, situation: sit, scriptRoles: roles };
   if (isST) ctx.grimoire = snap.grimoire; // 说书人本来就有权看到完整座位→角色
   else {
+    const acc = identityAccess(g, playerId);
+    ctx.identity = { isEvil: acc.isEvil, unreliable: acc.unreliable, fakeEvil: acc.fakeEvil, hasInfoSkill: acc.hasInfoSkill };
     const ek = evilKnowledge(g, playerId);
-    if (ek) ctx.evilKnowledge = ek; // 邪恶玩家仅获得其首夜互认可知的恶魔/爪牙
+    if (ek) ctx.evilKnowledge = { ...ek, reliable: acc.canUseEvilKnowledge }; // 邪恶玩家仅获得其首夜互认可知的恶魔/爪牙；失能时标记不可靠
   }
   return ctx;
 }
@@ -2655,6 +2727,6 @@ module.exports = {
   STATUS_LABEL, addStatus, removeStatus, statusCheck, statusListOf, syncStatusFlags,
   record, getRecord, recomputeDerived, LOCAL_SKILLS, localSkillOf, answerSkillQuery, deliverSkillInfo,
   answerRecordQuery, getAiSnapshot, getAiGameContext, continueGame, deliverPlayerAnswer, stateSig,
-  assertDealCounts, dealSignature, dealPreview, prepareDeal, evilKnowledge, answerIdentityQuestion, tryLocalRuleAnswer,
+  assertDealCounts, dealSignature, dealPreview, prepareDeal, identityAccess, evilKnowledge, answerIdentityQuestion, tryLocalRuleAnswer,
   closeRoom, gameTimeline, flushGamesSync, persistNow: flushGamesSync
 };

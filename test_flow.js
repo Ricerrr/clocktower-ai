@@ -61,7 +61,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   assert(minionAsk.handled && minionAsk.allowed && minionAsk.answer.includes(`${demon.seat} 号`) && minionAsk.answer.includes(`${demon.name}`),
     '爪牙问恶魔是谁应可获知恶魔座位与名字');
   const seatAsk = E.answerIdentityQuestion(g, minion.id, `${demon.seat}号是不是恶魔？`);
-  assert(seatAsk.handled && !seatAsk.allowed, '逐座身份是非查询仍应本地拒绝');
+  assert(seatAsk.handled && seatAsk.allowed && seatAsk.answer.includes(`${demon.seat} 号`) && seatAsk.answer.includes('是恶魔'),
+    '爪牙逐座核验恶魔应按首夜互认据实回答：' + seatAsk.answer);
+  const seatGood = E.answerIdentityQuestion(g, minion.id, `${good.seat}号是不是恶魔？`);
+  assert(seatGood.handled && seatGood.allowed && seatGood.answer.includes('不是恶魔') && !seatGood.answer.includes(good.roleId),
+    '爪牙问善良座位应否认恶魔且不泄露善良角色：' + seatGood.answer);
+  const goodSeatAsk = E.answerIdentityQuestion(g, good.id, `${demon.seat}号是不是恶魔？`);
+  assert(goodSeatAsk.handled && !goodSeatAsk.allowed && /不能透露/.test(goodSeatAsk.answer), '善良玩家逐座身份查询仍应本地拒绝');
   const skillAsk = E.tryLocalRuleAnswer(g, good.id, '恶魔的技能是什么？');
   assert(skillAsk && /小恶魔|恶魔角色能力/.test(skillAsk), '恶魔技能应本地知识库直接命中');
   assert(!skillAsk.includes(`${demon.seat} 号`), '技能回答不得暴露谁是恶魔');
