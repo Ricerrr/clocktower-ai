@@ -522,12 +522,12 @@
         "label": "所有爪牙互认并得知恶魔"
       },
       {
-        "step": "poison",
-        "label": "投毒者下毒"
+        "step": "imp_info",
+        "label": "小恶魔得知爪牙与不在场善良角色（7 人及以上）"
       },
       {
-        "step": "imp_info",
-        "label": "小恶魔得知爪牙与不在场善良角色"
+        "step": "poison",
+        "label": "投毒者下毒"
       },
       {
         "step": "washerwoman",
@@ -572,12 +572,12 @@
         "label": "僧侣选择守护目标"
       },
       {
-        "step": "imp_kill",
-        "label": "小恶魔选择击杀目标"
-      },
-      {
         "step": "scarlet_woman",
         "label": "猩红女巫继任恶魔"
+      },
+      {
+        "step": "imp_kill",
+        "label": "小恶魔选择击杀目标"
       },
       {
         "step": "ravenkeeper",

@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test_rules.js && node test_e2e.js && node test_expanded.js && node test_mobile.js && node test_st_features.js && node test_auth.js && node test_realtime.js && node test_flow.js && node test_identity_access.js",
+    "test": "node test_rules.js && node test_official_rules.js && node test_e2e.js && node test_expanded.js && node test_mobile.js && node test_st_features.js && node test_auth.js && node test_realtime.js && node test_flow.js && node test_identity_access.js",
     "test:ai": "node test_ai.js",
     "test:dual": "node test_dual.js",
     "test:mobile": "node test_mobile.js",

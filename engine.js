@@ -670,13 +670,13 @@ function beginNight(g, isFirst = false) {
   g.night.awaiting = null;
   g.night.events = [];
   g.night.killedTonight = [];
-  g.night.executedToday = g.dayState.executed;
+  g.night.executedToday = g.dayState.executedDied || null; // 送葬者只看「今天真的被处决而死」的人
   // 投毒者的毒持续「今晚与明天白天」，到下一个黄昏（入夜）才清除
   for (const p of g.players) removeStatus(g, p, 'poisoned');
   // 夜晚开始前重新预计算派生字段（死亡导致邻座/距离变化）
   recomputeDerived(g);
   g.dayState = { mode: 'free', speechOrder: [], speechIndex: -1, speechEndsAt: null, freeEndsAt: null, speeches: [],
-    nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
+    nominations: [], currentNomination: null, executed: null, executedDied: null, usedSlayer: false, publicActions: [],
     onBlock: null, tieFloor: null };
   record(g, 'night_start', { text: `第 ${g.day} 夜开始` });
   broadcastStatus(g, g.director ? `【第 ${g.day} 夜】请闭眼。留意私信，只在收到提示时行动。` : `【第 ${g.day} 夜】所有人闭眼，夜晚顺序：${g.night.steps.map(s => s.label).join(' → ')}`, 'night');
@@ -689,14 +689,56 @@ function effectiveRole(g, p) {
   return charOf(g, p);
 }
 function isIncapacitated(p) { return p.poisoned || p.drunk; }
+// ---------------- 注册（官方：有人被告知「你是什么」时，由说书人决定他被当作什么） ----------------
+// 隐士：你可能被当作邪恶、爪牙或恶魔，即使已死亡；间谍：你可能被当作善良、镇民或外来者，即使已死亡。
+// 默认值（说书人可用 /st/registration 覆盖）：隐士常被当作邪恶；间谍通常被当作善良；隐士默认不注册为恶魔。
+function registrationOf(g, p) {
+  if (!p) return {};
+  return (g.registration && g.registration[p.id]) || {};
+}
 function registersAsEvil(g, p) {
+  const reg = registrationOf(g, p);
+  if (reg.align === 'evil') return true;
+  if (reg.align === 'good') return false;
   if (p.roleId === 'recluse') return true;
   if (p.roleId === 'spy') return false;
   return charOf(g, p).alignment === 'evil';
 }
 function registersAsDemon(g, p) {
-  if (p.roleId === 'recluse') return true;
+  const reg = registrationOf(g, p);
+  if (reg.asRoleId) {
+    const c = g.script.characters[reg.asRoleId];
+    if (c) return c.type === 'demon';
+  }
+  if (typeof reg.demon === 'boolean') return reg.demon;
+  if (p.roleId === 'recluse') return false; // 隐士默认不当作恶魔（说书人可指定）
   return charOf(g, p).type === 'demon';
+}
+// 送葬者 / 渡鸦看守者看到的「对外角色名」：注册为其他角色时按注册显示
+function registeredRoleName(g, p) {
+  const reg = registrationOf(g, p);
+  if (reg.asRoleId && g.script.characters[reg.asRoleId]) return g.script.characters[reg.asRoleId].name;
+  return charOf(g, p).name;
+}
+// 邪恶开局信息模式：official=官方口径（5–6 人局邪恶互不知情）/ full=任何人数都互认
+function evilInfoMode(g) {
+  const mode = g.settings && g.settings.evilInfoMode;
+  if (mode === 'full' || mode === 'official') return mode;
+  return 'official';
+}
+// 邪恶阵营是否互相知晓身份（视图 / 问答 / 夜序私信 / 邪恶群聊统一走这里，避免各处口径不一致）。
+// 官方 Teensyville（5–6 人局）：邪恶阵营互不知情，恶魔也没有三个伪装。
+//   依据官方博客《Behind the Curtain #6: The Teensyville Fair》：
+//   "The evil team does not learn who each other are. The Demon does not get three not-in-play good characters as bluffs."
+//   邪恶群聊同样不能开——开了就等于直接互认。
+// 产品模式（settings.evilInfoMode='full'）：任何人数都互认并开放群聊（说书人可在设置里切换）。
+// 注意：人数按「本局总人数」判断，不是按存活人数。
+function evilMutualKnowledge(g) {
+  if (evilInfoMode(g) === 'full') return true;
+  return g.players.length >= 7;
+}
+function teensyvilleMode(g) {
+  return !evilMutualKnowledge(g);
 }
 function findRolePlayer(g, roleId, aliveOnly = true) {
   return g.players.find(p => p.roleId === roleId && (!aliveOnly || p.alive));
@@ -758,6 +800,35 @@ function statusListOf(p) {
   if (p.drunk && !list.some(s => s.type === 'drunk')) list.push({ type: 'drunk', label: '醉酒', source: '外部写入', day: null });
   if (p.protected && !list.some(s => s.type === 'protected')) list.push({ type: 'protected', label: '守护', source: '外部写入', day: null });
   return list;
+}
+
+// ---------------- 死亡结算：官方「玩家死亡时立即失去能力，其能力的持续效果立即结束」 ----------------
+// 只清掉由该玩家施加的持续状态（毒 / 守护），避免误清其它来源
+function dropStatusWhere(g, p, type, pred) {
+  if (!p || !Array.isArray(p.statuses)) return;
+  const before = p.statuses.length;
+  p.statuses = p.statuses.filter(s => !(s.type === type && (!pred || pred(s))));
+  if (p.statuses.length !== before) syncFlagFor(p, type);
+}
+function applyDeathEffects(g, p) {
+  if (!p) return;
+  for (const other of g.players) {
+    if (other.id === p.id) continue;
+    // 投毒者死亡 → 他投下的毒立即失效（官方：投毒者死后不再有中毒者）
+    dropStatusWhere(g, other, 'poisoned', s => s.sourceId === p.id);
+    // 僧侣死亡 → 守护立即结束
+    dropStatusWhere(g, other, 'protected', s => s.sourceId === p.id);
+  }
+  // 管家本人死亡 → 「服从主人」标记结束
+  dropStatusWhere(g, p, 'master', () => true);
+  p.masterId = null;
+}
+// 统一死亡入口：置为死亡 → 结算能力与持续效果的终结
+function killPlayer(g, p) {
+  if (!p || !p.alive) return false;
+  p.alive = false;
+  applyDeathEffects(g, p);
+  return true;
 }
 
 // ---------------- 本场记录：一局游戏一份 append-only 事件台账 ----------------
@@ -1075,12 +1146,13 @@ function resetRoundRuntime(g, label) {
   g.record = { entries: [] };
   g.night = { stepIndex: 0, steps: [], awaiting: null, events: [], killedTonight: [], executedToday: null };
   g.dayState = { mode: 'free', speechOrder: [], speechIndex: -1, speechEndsAt: null, freeEndsAt: null, speeches: [],
-    nominations: [], currentNomination: null, executed: null, usedSlayer: false, publicActions: [],
+    nominations: [], currentNomination: null, executed: null, executedDied: null, usedSlayer: false, publicActions: [],
     onBlock: null, tieFloor: null };
   g.messages = { public: [], evil: [], private: {} };
   g.skillEvents = [];
-  // 邪恶阵营从开局起就互认并拥有群聊（玩家端直接显示队友角色与邪恶阵营群聊）
-  g.evilChatOpen = true;
+  // 邪恶阵营互认并拥有群聊（玩家端直接显示队友角色与邪恶阵营群聊）
+  // 官方 Teensyville（5–6 人局）例外：邪恶阵营互不知情，群聊也不开
+  g.evilChatOpen = evilMutualKnowledge(g);
   g.settings.stCanViewEvilChat = false;
   if (label) g.log.push({ at: Date.now(), text: label });
 }
@@ -1296,32 +1368,47 @@ function executeNightStep(g) {
   }
   // 死亡会让玩家立即失去能力；但中毒/醉酒玩家仍要照常被唤醒并「表演」，只是能力无效（说书人不能暴露其状态）
   const allowed = p => p && p.alive;
-  const targetOptions = () => g.players.filter(p => p.alive).map(p => ({ id: p.id, name: p.name, seat: p.seat }));
+  // 官方：「选择一名玩家」的能力可以选择任何玩家——活人或死者（Imp 官方注释：任何角色能力说「choose a player」都可选死者）
+  const targetOptions = (includeDead = false) => g.players.filter(p => includeDead || p.alive)
+    .map(p => ({ id: p.id, name: p.name, seat: p.seat, alive: !!p.alive }));
 
   // 若步骤指定了角色且该角色不在场或已死亡，自动跳过
   if (step.character && !allowed(actor)) { g.night.stepIndex++; return { skipped: true, label: step.label }; }
   // 自动步骤若对应角色不在场或已死亡，安全跳过（例如厨师/恶魔不在场或已被猎手击杀）
-  if (s !== 'minion_group' && AUTO_STEPS.has(s) && !actor) {
+  // 例外：渡鸦看守者是在「夜晚死亡」时才被唤醒，由下面的分支专门处理
+  if (s !== 'minion_group' && s !== 'ravenkeeper' && AUTO_STEPS.has(s) && !actor) {
     g.night.stepIndex++; return { skipped: true, label: step.label };
   }
-  // 公共能力不依赖角色的特殊步骤单独判断
-  if(g.director&&g.players.length<7&&['minion_group','imp_info'].includes(s)){
-    g.night.stepIndex++;return {skipped:true};
+  // 官方：恶魔的「三个不在场角色（伪装）」只在 7 人及以上提供；爪牙信息任何人数都提供
+  if (s === 'imp_info' && g.players.length < 7) {
+    g.night.stepIndex++; return { skipped: true, label: step.label };
   }
   if (s === 'minion_group') {
-    // 按本产品需求：所有人数局邪恶阵营开局即互认并开放群聊；视角与问答网关共用 evilKnowledge（含魔术师认知覆盖）
+    // 官方 Teensyville（5–6 人局）：邪恶阵营互不知情——不发互认私信，邪恶群聊也不能开
+    //（群聊一开就等于直接互认，与官方规则冲突）
+    if (teensyvilleMode(g)) {
+      g.evilChatOpen = false;
+      g.night.events.push('本局不足 7 人：邪恶阵营互不知情（官方小人数局规则）');
+      record(g, 'night_action', { text: '邪恶阵营未互认（官方小人数局规则：5–6 人局邪恶互不知情）', secret: true });
+      g.night.stepIndex++;
+      return { label: step.label, done: true };
+    }
+    // 官方：爪牙信息（Minion info）任何人数都有——爪牙知道恶魔是谁；
+    // 7 人及以上恶魔才知道谁是爪牙并拿到三个伪装；6 人及以下恶魔不知道爪牙是谁。
     // 接收方 = 真邪恶玩家 + 醉酒的玩家（官方：醉酒的玩家被当作所装角色对待，同样该收到互认信息）
     for (const m of g.players.filter(p => evilPerspective(g, p))) {
       const ek = evilKnowledge(g, m.id);
       if (!ek) continue;
       // 中毒者照常收到（内容为假名单，说书人必须欺骗）；醉酒者照常收到真名单
       const text = ek.askerType === 'demon'
-        ? `【邪恶阵营】你的爪牙：${ek.minions.map(x => `${x.name}(${x.seat}号)`).join('、') || '无'}`
+        ? (ek.hiddenMinions
+          ? `【邪恶阵营】本局人数不足 7 人：你不知道自己的爪牙是谁，也没有伪装身份（官方规则）。`
+          : `【邪恶阵营】你的爪牙：${ek.minions.map(x => `${x.name}(${x.seat}号)`).join('、') || '无'}`)
         : `【邪恶阵营】你的恶魔是：${ek.demon ? `${ek.demon.name}(${ek.demon.seat}号)` : '未知'}\n你的邪恶队友：${ek.minions.filter(x => x.id !== m.id).map(x => `${x.name}(${x.seat}号)`).join('、') || '无'}`;
       pushPrivate(g, m.id, text, 'night');
     }
     g.night.events.push('邪恶阵营已互认');
-    g.evilChatOpen = true;
+    g.evilChatOpen = evilMutualKnowledge(g);
     record(g, 'night_action', { text: '邪恶阵营互认（已开放群聊）', secret: true });
     g.night.stepIndex++;
     return { label: step.label, done: true };
@@ -1456,9 +1543,11 @@ function executeNightStep(g) {
   }
   if (s === 'ravenkeeper') {
     const rk = g.players.find(p => p.roleId === 'ravenkeeper');
-    if (rk && !rk.alive && g.night.killedTonight.includes(rk.id) && !isIncapacitated(rk)) {
+    // 官方：渡鸦看守者在夜晚死亡时会被唤醒；中毒/醉酒也会被唤醒（失能只让能力无效，信息由说书人给假）
+    // 官方：可以选择死者
+    if (rk && !rk.alive && g.night.killedTonight.includes(rk.id)) {
       setNightAwaiting(g, { step: s, label: step.label, playerId: rk.id,
-        prompt: '你在夜晚死去，请选一名玩家，我会告诉你其角色', options: targetOptions(), count: 1 });
+        prompt: '你在夜晚死去，请选一名玩家（可选死者），我会告诉你其角色', options: targetOptions(true), count: 1 });
       return { awaiting: rk.id, label: step.label };
     }
     g.night.stepIndex++; return { skipped: true, label: step.label };
@@ -1466,12 +1555,12 @@ function executeNightStep(g) {
   // 需要玩家行动的步骤
   if (nightStepRequiresInput(s)) {
     let prompt = step.label;
-    let opts = targetOptions();
+    let opts = targetOptions(true); // 官方：「choose a player」可以选择死者
     let pid = actor.id;
-    if (s === 'poison') prompt = '选择一名玩家，使其中毒至下次入夜';
-    if (s === 'fortune_teller') { prompt = '请选择两名不同的玩家，可选自己或死者。我会告诉你其中是否有恶魔'; opts=g.players.map(({id,name,seat})=>({id,name,seat})); }
+    if (s === 'poison') prompt = '选择一名玩家，使其中毒至下次黄昏';
+    if (s === 'fortune_teller') { prompt = '请选择两名玩家（可重复选同一人），可选自己或死者。我会告诉你其中是否有恶魔'; opts=g.players.map(({id,name,seat,alive})=>({id,name,seat,alive})); }
     if (s === 'monk') { prompt = '选择除自己以外的一名玩家保护，今晚恶魔能力对他无效'; opts = opts.filter(o => o.id !== actor.id); }
-    if (s === 'imp_kill') prompt = '请选择今晚的攻击目标。若你以此方式自杀，可能有爪牙继任';
+    if (s === 'imp_kill') prompt = '请选择今晚的攻击目标（可选死者，攻击死者今晚无人死亡）。若你以此方式自杀，可能有爪牙继任';
     if (s === 'scarlet_woman_kill') { prompt = '你已成为新恶魔，选择一名玩家杀死'; pid = actor.id; }
     if (s === 'butler') { prompt = '选择除自己以外的一名玩家作为主人'; opts = opts.filter(o => o.id !== actor.id); }
     setNightAwaiting(g, { step: s, label: step.label, playerId: pid, prompt, options: opts, count: s === 'fortune_teller' ? 2 : 1 });
@@ -1489,18 +1578,20 @@ function submitNightAction(g, playerId, targetIds) {
   const expect = a.count || 1;
   if (ids.length !== expect) throw new Error(`需选择 ${expect} 名玩家`);
   const targets = ids.map(id => g.players.find(p => p.id === id));
-  if (targets.some(t => !t || (!t.alive && a.step!=="fortune_teller"))) throw new Error('目标必须是存活玩家');
+  // 官方：「choose a player」的能力可以选择任何玩家——活人或死者（Imp 官方注释）
+  if (targets.some(t => !t)) throw new Error('目标不存在');
   const actor = g.players.find(p => p.id === playerId);
   if ((a.step === 'monk' || a.step === 'butler') && targets[0].id === actor.id)
     throw new Error('该能力不能选择自己');
-  if (a.step === 'fortune_teller' && targets[0].id === targets[1].id)
-    throw new Error('占卜师需选择两名不同的玩家');
+  // 占卜师允许两次选同一人（官方：choose 2 players, they might be the same player twice）
   const st = statusCheck(g, actor); // 行动结算瞬间的状态判定
   const incap = st.incapacitated;
   let eventDetail = '';
   if (a.step === 'poison') {
-    if (!incap) addStatus(g, targets[0], 'poisoned', { source: 'poisoner', sourceId: actor.id, expires: 'nextDusk' });
-    const evt = incap ? `投毒者选择了 ${targets[0].name}（能力未生效）` : `投毒者毒了 ${targets[0].name}`;
+    // 投毒死者无意义（死者已无能力），记录但不生效
+    if (!incap && targets[0].alive) addStatus(g, targets[0], 'poisoned', { source: 'poisoner', sourceId: actor.id, expires: 'nextDusk' });
+    const evt = incap ? `投毒者选择了 ${targets[0].name}（能力未生效）`
+      : (targets[0].alive ? `投毒者毒了 ${targets[0].name}` : `投毒者选择了已死亡的 ${targets[0].name}（无效）`);
     g.night.events.push(evt);
     recordBy(g, actor, 'night_action', { targetId: targets[0].id, targetName: targets[0].name, text: evt, secret: true });
     pushPrivate(g, actor.id, `【投毒者】已收到你的下毒目标：${targets[0].seat} 号。`, 'night');
@@ -1508,14 +1599,17 @@ function submitNightAction(g, playerId, targetIds) {
   } else if (a.step === 'fortune_teller') {
     const yes = targets.some(t => registersAsDemon(g, t)) || targets.some(t => t.id === g.fortuneTellerRedHerring);
     const result = incap ? (yes ? '否' : '是') : (yes ? '是' : '否');
-    const msg = `【第${g.day}夜·占卜师】你选择了 ${targets.map(t => t.name + '(' + t.seat + '号)').join(' 与 ')}，结果是：${result}。`;
+    const same = targets[0].id === targets[1].id;
+    const msg = `【第${g.day}夜·占卜师】你选择了 ${same ? targets[0].name + '(' + targets[0].seat + '号) 两次' : targets.map(t => t.name + '(' + t.seat + '号)').join(' 与 ')}，结果是：${result}。`;
     pushPrivate(g, actor.id, msg, 'night');
     recordBy(g, actor, 'info', { tag: 'fortune_teller', text: msg, secret: true, targetId: targets[0].id });
     g.night.events.push(`占卜师查验了 ${targets.map(t => t.name).join('、')}`);
     eventDetail = `选择 ${targets.map(t => t.seat + '号 ' + t.name).join(' 与 ')} → 结果：${result}`;
   } else if (a.step === 'monk') {
-    if (!incap) addStatus(g, targets[0], 'protected', { source: 'monk', sourceId: actor.id, expires: 'dawn' });
-    const evt = incap ? `僧侣选择了 ${targets[0].name}（能力未生效）` : `僧侣守护了 ${targets[0].name}`;
+    // 守护死者无意义
+    if (!incap && targets[0].alive) addStatus(g, targets[0], 'protected', { source: 'monk', sourceId: actor.id, expires: 'dawn' });
+    const evt = incap ? `僧侣选择了 ${targets[0].name}（能力未生效）`
+      : (targets[0].alive ? `僧侣守护了 ${targets[0].name}` : `僧侣选择了已死亡的 ${targets[0].name}（无效）`);
     g.night.events.push(evt);
     recordBy(g, actor, 'night_action', { targetId: targets[0].id, targetName: targets[0].name, text: evt, secret: true });
     pushPrivate(g, actor.id, `【僧侣】今夜你守护了 ${targets[0].name}(${targets[0].seat}号)。`, 'night');
@@ -1524,10 +1618,17 @@ function submitNightAction(g, playerId, targetIds) {
     resolveDemonKill(g, actor, targets[0]);
     eventDetail = g.night.events[g.night.events.length - 1] || `选择击杀 ${targets[0].seat}号 ${targets[0].name}`;
   } else if (a.step === 'ravenkeeper') {
-    const msg = `【渡鸦看守者】${targets[0].name}(${targets[0].seat}号) 的真实身份是【${charOf(g, targets[0]).name}】。`;
+    // 官方：渡鸦看守者看到的是「对外身份」（隐士/间谍可被注册成别的角色）
+    let roleName = registeredRoleName(g, targets[0]);
+    if (st.mustDeceive) {
+      // 中毒：信息反馈必须欺骗 → 给一个错误的角色
+      const wrongs = Object.values(g.script.characters).filter(c => c.name !== roleName);
+      roleName = misinfo(g, actor, 'ravenkeeper', () => (wrongs.length ? pick(wrongs).name : roleName));
+    }
+    const msg = `【渡鸦看守者】${targets[0].name}(${targets[0].seat}号) 的真实身份是【${roleName}】。`;
     pushPrivate(g, actor.id, msg, 'night');
     recordBy(g, actor, 'info', { tag: 'ravenkeeper', text: msg, secret: true });
-    eventDetail = `查验 ${targets[0].seat}号 ${targets[0].name} → ${charOf(g, targets[0]).name}`;
+    eventDetail = `查验 ${targets[0].seat}号 ${targets[0].name} → ${roleName}`;
   } else if (a.step === 'butler') {
     actor.masterId = targets[0].id;
     addStatus(g, actor, 'master', { source: 'butler', masterId: targets[0].id });
@@ -1545,12 +1646,35 @@ function submitNightAction(g, playerId, targetIds) {
   return { ok: true };
 }
 
+// 官方（镇长）：夜里将死时，由说书人决定「镇长真的死」还是「另一名玩家代替镇长死」
+// 若替代者是死者 / 士兵 / 被僧侣守护者 → 今晚无人死亡（官方 Mayor 注释）
+function resolveMayorDecision(g, demon, mayor) {
+  const choice = g.night && g.night.mayorChoice;
+  if (choice) {
+    if (choice.mayorDies) return { mayorDies: true, substitute: null };
+    const sub = choice.targetId ? g.players.find(p => p.id === choice.targetId) : null;
+    if (sub) {
+      if (!sub.alive || sub.roleId === 'soldier' || sub.protected) return { mayorDies: false, substitute: null };
+      return { mayorDies: false, substitute: sub };
+    }
+  }
+  // 默认（自动主持）：镇长活下来，由一名合法玩家代死；按座号顺序取第一个（不随机，保证可复现）
+  const alt = g.players.filter(p => p.alive && p.id !== mayor.id && p.id !== demon.id && p.roleId !== 'soldier' && !p.protected);
+  if (alt.length) return { mayorDies: false, substitute: alt[0] };
+  return { mayorDies: true, substitute: null };
+}
 function resolveDemonKill(g, demon, target) {
   let killed = null;
   if (isIncapacitated(demon)) {
     // 恶魔中毒/醉酒：今晚的击杀不生效，但对外不解释原因
     g.night.events.push(`${demon.name} 的攻击未造成死亡`);
     recordBy(g, demon, 'night_action', { targetId: target.id, targetName: target.name, text: `${demon.name} 攻击 ${target.name}，未造成死亡`, secret: true });
+    return;
+  }
+  // 官方：恶魔可以攻击已死亡的玩家——今晚没有人死亡
+  if (!target.alive) {
+    g.night.events.push(`${demon.name} 攻击了已死亡的 ${target.name}，今晚无人死亡`);
+    recordBy(g, demon, 'night_action', { targetId: target.id, targetName: target.name, text: `${demon.name} 攻击已死亡的 ${target.name}，无人死亡`, secret: true });
     return;
   }
   let killText = '';
@@ -1561,38 +1685,44 @@ function resolveDemonKill(g, demon, target) {
     g.night.events.push(`${demon.name} 攻击 ${target.name}，但士兵免疫`);
     killText = `${demon.name} 攻击 ${target.name}，士兵免疫，无人死亡`;
   } else if (target.roleId === 'mayor' && !isIncapacitated(target)) {
-    // 镇长：夜晚将死时可改由另一名玩家代死（说书人可选择不触发；此处采用「有替代者则转移」策略）
-    const alt = g.players.filter(p => p.alive && p.id !== target.id && p.id !== demon.id &&
-      (!g.director || (p.id===g.director.redirect && !p.protected && p.roleId!=='soldier')));
-    if (alt.length) {
-      const sub = pick(alt);
-      sub.alive = false; killed = sub;
-      g.night.events.push(`${demon.name} 攻击镇长，${sub.name} 替镇长死去`);
-      killText = `${demon.name} 攻击镇长，${sub.name} 替镇长死去`;
+    // 镇长：夜里将死 → 由说书人裁定镇长是否真的死 / 是否由他人代死
+    const decision = resolveMayorDecision(g, demon, target);
+    if (decision.substitute) {
+      killed = decision.substitute;
+      killPlayer(g, killed);
+      g.night.events.push(`${demon.name} 攻击镇长，${killed.name} 替镇长死去`);
+      killText = `${demon.name} 攻击镇长，${killed.name} 替镇长死去`;
+    } else if (decision.mayorDies) {
+      killed = target;
+      killPlayer(g, target);
+      g.night.events.push(`${demon.name} 杀死了镇长 ${target.name}`);
+      killText = `${demon.name} 杀死了镇长 ${target.name}`;
     } else {
-      target.alive = false; killed = target;
-      g.night.events.push(`${demon.name} 杀死了 ${target.name}`);
-      killText = `${demon.name} 杀死了 ${target.name}`;
+      g.night.events.push(`${demon.name} 攻击镇长，但今晚无人死亡`);
+      killText = `${demon.name} 攻击镇长，但今晚无人死亡`;
     }
   } else {
-    target.alive = false; killed = target;
+    killed = target;
+    killPlayer(g, target);
     g.night.events.push(`${demon.name} 杀死了 ${target.name}`);
     killText = `${demon.name} 杀死了 ${target.name}`;
   }
   recordBy(g, demon, 'night_action', { targetId: target.id, targetName: target.name, text: killText, secret: true });
   if (killed) g.night.killedTonight.push(killed.id);
-  // 小恶魔自杀 → 5 人及以上时优先由健康的猩红女巫继任，否则任一健康爪牙继任
+  // 小恶魔自杀 → 恶魔死时存活 ≥5 人（即死后仍 ≥4 人）才由爪牙继任；猩红女巫优先
+  // 官方：不足 5 人时善良直接获胜，不再继任；新任小恶魔当夜不再行动
   if (demon.roleId === 'imp' && target.id === demon.id && killed) {
+    const aliveNow = g.players.filter(p => p.alive).length;
     const aliveMinions = g.players.filter(p => p.alive && charOf(g, p).type === 'minion' && !isIncapacitated(p));
     const sw = aliveMinions.find(p => p.roleId === 'scarlet_woman');
-    const minion = (sw && g.players.filter(p => p.alive).length >= 4) ? sw : aliveMinions[0];
+    const minion = aliveNow >= 4 ? (sw || aliveMinions[0]) : null;
     if (minion) {
       minion.roleId = 'imp';
       minion.turnsDemon = true;
-      pushPrivate(g, minion.id, '【小恶魔继任】原小恶魔自杀，你成为新的小恶魔！', 'night');
+      pushPrivate(g, minion.id, '【小恶魔继任】原小恶魔自杀，你成为新的小恶魔！（今晚你不再行动）', 'night');
       pushPrivate(g, minion.id, `【你的角色】小恶魔（邪恶阵营）\n${g.script.characters.imp.ability}`, 'role');
 
-      recordBy(g, minion, 'role_change', { text: `${minion.name}（${minion.seat}号）继任成为新的小恶魔`, secret: true });
+      recordBy(g, minion, 'role_change', { text: `${minion.name}（${minion.seat}号）继任成为新的小恶魔（当夜不再行动）`, secret: true });
       recomputeDerived(g);
     }
   }
@@ -1617,7 +1747,6 @@ function finishNight(g) {
   // 只在黎明清除僧侣守护；中毒持续到下一个黄昏（入夜）才失效
   for (const p of g.players) {
     removeStatus(g, p, 'protected');
-    if (p.roleId === 'gossip') p.abilityUsed = false;
   }
   g.phase = 'day';
   g.dayState = { mode: 'free', speechOrder: g.players.filter(p => p.alive).sort((a, b) => a.seat - b.seat).map(p => p.id),
@@ -1729,8 +1858,9 @@ function nominate(g, nominatorId, nomineeId, reason = '') {
   if (target.alive && target.roleId === 'virgin' && !target.abilityUsed && !isIncapacitated(target) && charOf(g, nom).type === 'townsfolk') {
     target.abilityUsed = true;
     pushPublic(g,'【说书人】'+nom.seat+' 号提名了 '+target.seat+' 号。'+nom.seat+' 号立即被处决并死亡。今天不再投票，提名结束。','public');
-    nom.alive = false;
+    killPlayer(g, nom);
     g.dayState.executed = nom;
+    g.dayState.executedDied = nom;
     g.dayState.publicActions.push({ type: 'virgin', actorId: target.id, targetId: nom.id });
     g.night.executedToday = nom;
     recordBy(g, target, 'public_ability', { targetId: nom.id, targetName: nom.name, text: `${target.name}(${target.seat}号) 亮出贞洁者，提名者 ${nom.name}(${nom.seat}号) 立即被处决`, secret: false });
@@ -1761,7 +1891,8 @@ function castVote(g, voterId, nomineeId, vote) {
   if (!g.director && voterId === n.nominatorId && vote === false) throw new Error('提名者默认投赞成票');
   if (!v.alive) {
     if (!v.ghostVote) throw new Error('你的幽灵票已用完');
-    if (vote) v.ghostVote = false;
+    // 官方：死者的投票机会在「举手被计票」时即消耗（无论赞成还是反对）
+    v.ghostVote = false;
   }
   const butler = g.players.find(p => p.roleId === 'butler' && p.alive && !isIncapacitated(p));
   if (butler && butler.id === voterId && butler.masterId) {
@@ -1824,7 +1955,8 @@ function settleVote(g) {
   pushPublic(g, `【投票结果】关于 ${target.name}：${yea} 票赞成 / ${alive} 人存活，门槛 ${threshold} 票 → ${verdict}`, 'vote');
   return n;
 }
-// 猩红女巫：恶魔以任何方式死亡时（处决/猎手/夜晚），若场上存活 5 人及以上且女巫健康，则她成为新恶魔
+// 猩红女巫：恶魔以任何方式死亡时（处决/猎手/夜晚），若恶魔死亡后仍存活 ≥4 人（即死前 ≥5 人）且女巫健康，则她成为新恶魔
+// 官方 Scarlet Woman：If there are 5 or more players alive & the Demon dies, you become the Demon.
 function tryScarletWoman(g) {
   if (g.players.some(p => p.alive && charOf(g, p).type === 'demon')) return false;
   const sw = g.players.find(p => p.alive && p.roleId === 'scarlet_woman' && !isIncapacitated(p));
@@ -1852,12 +1984,14 @@ function executeNominee(g, nomineeId) {
   const target = g.players.find(p => p.id === nomineeId);
   if (!target) throw new Error('目标不存在');
   // 记录今日处决者（送葬者需要）；被提名的玩家可能是已死亡玩家
+  // 官方：送葬者只学「今天真的因处决而死」的人——处决一名早已死亡的玩家不构成新的死亡
   g.dayState.executed = target;
   g.night.executedToday = target;
   let diedNow = false;
   if (target.alive) {
-    target.alive = false;
+    killPlayer(g, target);
     diedNow = true;
+    g.dayState.executedDied = target;
     pushPublic(g, `【处决】${target.name}(${target.seat}号) 被处决死亡。角色不公开，仍可发言并保留一次幽灵票。`, 'execution');
     record(g, 'execution', { targetId: target.id, targetName: target.name, text: `处决 ${target.name}(${target.seat}号)，已死亡（角色不公开）`, secret: false });
     // 圣徒被处决（且能力生效）→ 邪恶立刻获胜
@@ -1930,7 +2064,7 @@ function usePublicAbility(g, playerId, targetId, declaration = '', options = {})
     const isDemon = genuine && !incap && t.alive && registersAsDemon(g,t) && !(t.roleId==='recluse'&&isIncapacitated(t));
     pushPublic(g,'我声明自己是猎手，向 '+t.seat+' 号使用能力。','speech',{playerId:p.id,name:p.name,seat:p.seat});
     if (isDemon) {
-      t.alive = false;
+      killPlayer(g, t);
       pushPublic(g,'【说书人】'+t.seat+' 号死亡。','public');
       tryScarletWoman(g);
     } else pushPublic(g,'【说书人】无事发生。','public');
@@ -1943,6 +2077,9 @@ function usePublicAbility(g, playerId, targetId, declaration = '', options = {})
     return { hit:isDemon, text: isDemon ? '命中恶魔！' : '无事发生' };
   }
   if (action === 'gossip') {
+    // 官方：造谣者「每天」可以声明一次——按天计次，不能在同一天反复使用
+    if (p.gossipDay === g.day) throw new Error('今天你已经用过造谣者了');
+    p.gossipDay = g.day;
     const claim = String(declaration || '').trim();
     if (!claim) throw new Error('请填写公开声明');
     speak(g, playerId, `【造谣者声明】${claim}`);
@@ -1985,6 +2122,7 @@ function checkWin(g) {
   if (g.winner) return g.winner;
   const alive = g.players.filter(p => p.alive);
   const demonAlive = alive.some(p => charOf(g, p).type === 'demon');
+  // 官方：恶魔死亡 → 善良获胜；只要还有 3 人及以上存活游戏继续，仅剩 2 人时邪恶获胜
   // 先判善良：恶魔全灭；若与「仅剩两名存活」同时发生，按官方规则善良优先
   if (!demonAlive) return finishGame(g, 'good', '场上已无存活的恶魔，善良阵营获胜');
   if (alive.length <= 2) return finishGame(g, 'evil', '仅剩两名存活玩家且恶魔存活，邪恶阵营获胜');
@@ -2066,6 +2204,20 @@ function evilKnowledge(g, playerId) {
     if (persp.type === 'demon') perceivedMinions = [...perceivedMinions, fake];
     else if (persp.type === 'minion') perceivedDemon = fake;
   }
+  // 官方 Teensyville（5–6 人局）：整个邪恶阵营互不知情——恶魔不知道谁是爪牙，爪牙也不知道恶魔是谁
+  // （说书人可用设置 evilInfoMode='full' 强制任何人数都互认——本产品「全人数互认」模式）
+  let hiddenMinions = false, hiddenDemon = false;
+  if (teensyvilleMode(g)) {
+    if (persp.type === 'demon') {
+      perceivedMinions = [];
+      hiddenMinions = true;
+    } else if (persp.type === 'minion') {
+      // 只知道自己是爪牙；恶魔与其他爪牙一律不知（官方：邪恶阵营互不知情）
+      perceivedDemon = null;
+      perceivedMinions = perceivedMinions.filter(x => x.id === playerId);
+      hiddenDemon = true;
+    }
+  }
   const fmt = (x, roleName, type) => fmtEvilEntry(g, x, roleName, type);
   const demonEntry = perceivedDemon ? fmt(perceivedDemon, perceivedDemon.covered ? '恶魔' : undefined, perceivedDemon.covered ? 'demon' : undefined) : null;
   const minionEntries = perceivedMinions.map(m => fmt(m, m.covered ? '爪牙' : undefined, m.covered ? 'minion' : undefined));
@@ -2084,13 +2236,13 @@ function evilKnowledge(g, playerId) {
       const fakeMinion = { ...(shuffled[1] || shuffled[0] || p), roleId: null, covered: true, __roleName: minionRole ? minionRole.name : '爪牙', __type: 'minion' };
       const d = fmtEvilEntry(g, fakeDemon, '恶魔', 'demon');
       const mi = fmtEvilEntry(g, fakeMinion, '爪牙', 'minion');
-      return { canKnowEvil: true, reliable: false, askerType: acc.type, demon: d, minions: [mi], members: [d, mi] };
+      return { canKnowEvil: true, reliable: false, askerType: acc.type, demon: d, minions: [mi], members: [d, mi], hiddenMinions: false, hiddenDemon: false };
     });
     return fake;
   }
   return {
     canKnowEvil: true, reliable: true, askerType: acc.type, perspectiveType: persp.type, drunkPerspective: !!persp.drunk,
-    demon: demonEntry, minions: minionEntries, members
+    demon: demonEntry, minions: minionEntries, members, hiddenMinions, hiddenDemon
   };
 }
 // 身份类问题：先身份判定，再按各自权限回答。
@@ -2121,6 +2273,14 @@ function answerIdentityQuestion(g, playerId, question) {
   //   · 醉酒的玩家按官方「当作所装角色对待」，说书人照常正常回答（错的是他的能力，不是他的提问）；
   //   · 中毒的玩家信息反馈必须欺骗，说书人同样照常回答，但给的是假名单（见 evilKnowledge）。
   const ek = evilKnowledge(g, playerId);
+  // 官方 Teensyville（5–6 人局）：邪恶阵营互不知情——说书人不能确认也不能否认，只能说「你不知道」
+  //（若走下面的否认分支会变成对邪恶队友说谎，与官方口径冲突）
+  if (ek.hiddenMinions || ek.hiddenDemon) {
+    const what = ek.hiddenMinions ? '谁是爪牙' : '谁是恶魔';
+    return { handled: true, allowed: true,
+      answer: `【说书人·官方规则】本局不足 7 人，按官方小人数局（Teensyville）规则，邪恶阵营互不知情，所以${what}我无从回答——你自己也不知情。这不是拒绝你，而是这一局你们本来就没有这份信息，请自己从小动作里试探。`,
+      route: 'evil_knowledge', access: acc };
+  }
   const fmt = x => `${x.seat} 号 ${x.name}（${x.roleName}）`;
   const labelOf = t => (t?.type === 'demon' ? '恶魔' : t?.type === 'minion' ? '爪牙' : '邪恶阵营');
   const m = t.match(/(\d{1,2})号/);
@@ -2246,7 +2406,14 @@ function askStoryteller(g, playerId, question, dryRun = false) {
     const status = [p.alive ? '存活' : '死亡', p.abilityUsed ? '能力已使用' : ''].filter(Boolean).join(' / ');
     answer = `【说书人】你的角色是【${shown.name}】。能力：${shown.ability}。当前状态：${status}。`;
   } else if (asksOtherIdentity && !isSpy) {
-    answer = '【说书人】我不能透露任何玩家的身份、阵营或夜间行动对象，即使你已经死亡。你可以询问规则、自己角色的能力运作方式，或请我解释某个术语。';
+    // 权限网关先行（与 /api/ai/ask 口径统一）：
+    //   · 真邪恶按首夜互认据实回答（含逐座核验）；小人数局按官方口径答「你不知道」而不否认；
+    //   · 善良方 / 假邪恶方本地拒绝，绝不透露任何玩家身份；
+    //   · 本地未命中（不是身份问题）时退回通用拒绝文案。
+    const idAns = answerIdentityQuestion(g, playerId, q);
+    answer = idAns && idAns.handled
+      ? idAns.answer
+      : '【说书人】我不能透露任何玩家的身份、阵营或夜间行动对象，即使你已经死亡。你可以询问规则、自己角色的能力运作方式，或请我解释某个术语。';
   } else if (/(建议|怎么玩|策略|该不该|怎么打)/.test(q)) {
     answer = p.profile?.level === 'newbie'
       ? '【说书人·新人帮助】可以先把你拿到的信息如实分享给信任的人，多听少下结论；血染钟楼里死亡不代表出局，死者仍可讨论并投出最后一次幽灵票。信息冲突时，可能是醉酒、中毒或有人在撒谎。具体身份我不能透露。'
@@ -2290,7 +2457,7 @@ function getPlayerView(g, playerId) {
   if(v.me)v.me.slayerDeclared=!!g.players.find(p=>p.id===playerId)?.slayerDeclared;
   if(g.director){
     v.auto=require('./autohost').info(g);
-    if(g.players.length<7){v.evilChat=null;v.evilMembers=null}
+    if(!evilMutualKnowledge(g)){v.evilChat=null;v.evilMembers=null}
     else if(v.evilMembers)for(const m of v.evilMembers)m.roleName='邪恶阵营';
     if(g.director.readyMode&&g.phase==='waiting'){
       v.auto.readyIds=g.players.filter(p=>p.isBot||p.ready).map(p=>p.id);
@@ -2380,9 +2547,10 @@ function playerPerspective(g, playerId) {
       // 只暴露公开字段：绝不能把 incap（中毒/醉酒）等状态带进玩家视图
       publicActions: g.dayState.publicActions.map(a => ({ type: a.type, actorId: a.actorId, targetId: a.targetId || null, declaration: a.declaration || '', hit: !!a.hit }))
     },
-    // 邪恶阵营从开局起即显示队友真实角色与邪恶群聊；善良玩家完全拿不到这些字段
-    evilChat: charOf(g, p).alignment === 'evil' ? g.messages.evil : null,
-    evilMembers: charOf(g, p).alignment === 'evil'
+    // 邪恶阵营显示队友真实角色与邪恶群聊；善良玩家完全拿不到这些字段。
+    // 官方 Teensyville（5–6 人局）：邪恶阵营互不知情——一律不下发队友与群聊（自动/手动模式口径一致）。
+    evilChat: charOf(g, p).alignment === 'evil' && evilMutualKnowledge(g) ? g.messages.evil : null,
+    evilMembers: charOf(g, p).alignment === 'evil' && evilMutualKnowledge(g)
       ? g.players.filter(x => charOf(g, x).alignment === 'evil').map(x => ({ id: x.id, name: x.name, seat: x.seat, roleName: charOf(g, x).name, alive: x.alive })) : null
   };
   return view;
@@ -2483,6 +2651,9 @@ function storyView(g) {
       messages: (g.messages.private[p.id] || []).filter(m => ['ask', 'answer', 'storyteller', 'system', 'info'].includes(m.kind))
     })),
     evilChatVisible: g.settings.stCanViewEvilChat ? g.messages.evil : null,
+    // 说书人裁定：注册（隐士 / 间谍 被当作什么）与镇长代死
+    registration: g.registration || {},
+    mayorChoice: g.night?.mayorChoice || null,
     skillEvents: (g.skillEvents || []).slice(-20),
     timeline: gameTimeline(g),
     settings: g.settings,
@@ -2726,6 +2897,64 @@ function setEvilChatVisibility(g, visible) {
   saveGames();
   return !!g.settings.stCanViewEvilChat;
 }
+// 说书人裁定「注册」：官方隐士/间谍在被探查时可被当作别的阵营或角色（由说书人每次选择）
+// patch: { align: 'evil'|'good', asRoleId: 'xxx', demon: true|false } —— 传 null 清除该玩家的注册设置
+function setRegistration(g, playerId, patch) {
+  const p = g.players.find(x => x.id === playerId);
+  if (!p) throw new Error('玩家不存在');
+  if (!g.registration) g.registration = {};
+  if (patch === null || patch === undefined || Object.keys(patch).length === 0) {
+    delete g.registration[playerId];
+    recomputeDerived(g);
+    saveGames();
+    return { playerId, registration: null };
+  }
+  const cur = g.registration[playerId] || {};
+  const next = { ...cur };
+  if ('align' in patch) {
+    if (patch.align === null) delete next.align;
+    else if (['evil', 'good'].includes(patch.align)) next.align = patch.align;
+    else throw new Error('注册阵营只能是 evil 或 good');
+  }
+  if ('asRoleId' in patch) {
+    if (patch.asRoleId === null) delete next.asRoleId;
+    else if (g.script.characters[patch.asRoleId]) next.asRoleId = patch.asRoleId;
+    else throw new Error('注册角色不存在');
+  }
+  if ('demon' in patch) {
+    if (patch.demon === null) delete next.demon;
+    else next.demon = !!patch.demon;
+  }
+  g.registration[playerId] = next;
+  recomputeDerived(g);
+  record(g, 'registration', { targetId: p.id, targetName: p.name, text: `注册裁定：${p.name}(${p.seat}号) → ${next.align || '默认阵营'} / ${next.asRoleId ? g.script.characters[next.asRoleId].name : '默认角色'}`, secret: true });
+  saveGames();
+  return { playerId, registration: next };
+}
+// 说书人裁定镇长夜里代死（官方：由说书人决定镇长是否真的死、是否由他人代死）
+// patch: { mayorDies: true } 或 { targetId: '玩家id' }；传 null 恢复默认裁定
+function setMayorChoice(g, patch) {
+  if (!g.night) g.night = {};
+  if (patch === null || patch === undefined) { g.night.mayorChoice = null; saveGames(); return { mayorChoice: null }; }
+  if (patch.mayorDies) g.night.mayorChoice = { mayorDies: true };
+  else if (patch.targetId) {
+    const t = g.players.find(p => p.id === patch.targetId);
+    if (!t) throw new Error('目标不存在');
+    g.night.mayorChoice = { targetId: t.id, mayorDies: false };
+  } else g.night.mayorChoice = null;
+  saveGames();
+  return { mayorChoice: g.night.mayorChoice };
+}
+// 邪恶信息模式：官方口径（5–6 人局邪恶互不知情）/ 产品口径（全人数互认）
+// 官方依据：Behind the Curtain #6 "The evil team does not learn who each other are."
+function setEvilInfoMode(g, mode) {
+  const m = mode === 'full' ? 'full' : 'official';
+  g.settings = g.settings || {};
+  g.settings.evilInfoMode = m;
+  g.evilChatOpen = evilMutualKnowledge(g);
+  saveGames();
+  return { evilInfoMode: m, evilChatOpen: !!g.evilChatOpen, mutualKnowledge: evilMutualKnowledge(g) };
+}
 // 说书人直接在私信里回复玩家（人工实时对话，不经过 AI 草稿）
 function storytellerReply(g, playerId, text) {
   const p = g.players.find(x => x.id === playerId);
@@ -2792,6 +3021,7 @@ module.exports = {
   addSkillEvent, suggestReply, playerBriefing,
   startSpeechPhase, finishSpeech, speak, startNominationPhase, nominate, castVote, settleVote,
   executeNominee, finishNominations, endDay, usePublicAbility, askStoryteller, pushEvil, pushPublic, pushPrivate, persist,
+  tryScarletWoman, resolveDemonKill, resolveMayorDecision, checkWin,
   getKnowledge, searchKnowledge, RULES_KB, ROLE_INDEX, misinfo,
   resolvePlayer, reorderSeats, playerChat, proposeApproval, decideApproval, setEvilChatVisibility, storytellerReply,
   // 本轮新增：实时状态栏 / 本场记录 / 预计算派生字段 / 本地技能结算 / AI 快照 / 同房间继续
@@ -2799,5 +3029,7 @@ module.exports = {
   record, getRecord, recomputeDerived, LOCAL_SKILLS, localSkillOf, answerSkillQuery, deliverSkillInfo,
   answerRecordQuery, getAiSnapshot, getAiGameContext, continueGame, deliverPlayerAnswer, stateSig,
   assertDealCounts, dealSignature, dealPreview, prepareDeal, identityAccess, evilKnowledge, answerIdentityQuestion, tryLocalRuleAnswer,
+  registersAsEvil, registersAsDemon, registeredRoleName, evilInfoMode, evilMutualKnowledge, teensyvilleMode, killPlayer, applyDeathEffects,
+  setRegistration, setMayorChoice, setEvilInfoMode,
   closeRoom, gameTimeline, flushGamesSync, persistNow: flushGamesSync
 };

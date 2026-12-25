@@ -36,6 +36,24 @@ body.m-body .btn{min-height:36px}
 
 /* 页面与底部导航（微信式三键：左功能 / 中间圆形主键 / 右板子） */
 .m-screen{min-height:100dvh}
+
+/* ===== 说书人控制台：视口内自适应布局 =====
+   问题：文档流高度 = 顶栏 + 内容 + 底部预留，恒大于视口，导致整页多出一段滚动，
+        私信列表与邪恶密语列表只能整页拖、无法就地滚动。
+   方案：主界面脱离文档流固定铺满视口，内部用 flex 纵向分配高度，
+        各分区自己滚动，底部导航不再需要靠 padding 预留。 */
+body.st-body > .auto-link{display:none}
+body.st-body #screenDesk{position:fixed;inset:0;display:flex;flex-direction:column;overflow:hidden}
+body.st-body #screenDesk .m-top{flex:none;position:static}
+body.st-body #screenDesk .m-app{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+body.st-body #screenDesk .m-page.active{flex:1;min-height:0;display:flex;flex-direction:column;
+  overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+body.st-body #screenDesk .chat-box{flex:1;min-height:0;height:auto}
+body.st-body #screenDesk .chat-tabs{flex:none}
+body.st-body #screenDesk .dm-threads-m{max-height:34vh}
+/* 邪恶密语面板：填满可用高度并就地滚动（不再需要靠 max-height 硬算） */
+body.st-body #screenDesk #mtabEvil.active{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+body.st-body #screenDesk #mtabEvil.active .evil-monitor{flex:1;min-height:0;max-height:none}
 .m-page{display:none;padding:10px 10px 26px}
 .m-page.active{display:block}
 .m-tabbar{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,520px);z-index:40;
@@ -140,16 +158,17 @@ body.m-body .btn{min-height:36px}
   color:var(--muted);font-size:12px;cursor:pointer;white-space:nowrap}
 .chat-tab.active{border-color:var(--gold);color:var(--gold);background:rgba(217,177,106,.1)}
 .chat-tab.evil-tab.active{border-color:var(--evil);color:var(--evil);background:rgba(224,98,112,.12)}
-.chat-box{display:flex;flex-direction:column;height:calc(100dvh - 64px - 72px - 50px - env(safe-area-inset-bottom));min-height:320px}
+.chat-box{display:flex;flex-direction:column;height:calc(100dvh - 205px - env(safe-area-inset-bottom));min-height:260px}
 .chat-log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:8px;background:#15131d;
   border:1px solid var(--border);border-radius:12px;min-height:0}
 .chat-composer{display:flex;gap:6px;align-items:center;margin-top:8px}
 .chat-composer .input{flex:1;min-width:0}
 .chat-composer .btn{flex:none}
 .chat-log .hint{text-align:center;margin:auto 0}
-/* 说书人私信：顶部横向玩家会话条 */
-.dm-threads-m{display:flex;gap:6px;overflow-x:auto;padding-bottom:7px;flex:0 0 auto;scrollbar-width:none}
-.dm-threads-m::-webkit-scrollbar{display:none}
+/* 说书人私信：玩家会话条（换行铺开，避免横向滚动条被隐藏后划不动） */
+.dm-threads-m{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:7px;flex:0 0 auto;max-height:132px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#4b4260 transparent}
+.dm-threads-m::-webkit-scrollbar{width:6px}
+.dm-threads-m::-webkit-scrollbar-thumb{background:#4b4260;border-radius:3px}
 .dm-chip{flex:0 0 auto;min-width:112px;max-width:132px;text-align:left;background:var(--surface2);
   border:1px solid var(--border);border-radius:10px;padding:6px 8px;cursor:pointer;color:var(--text);position:relative}
 .dm-chip.active{border-color:var(--gold);background:rgba(217,177,106,.1)}
@@ -172,6 +191,19 @@ body.m-body .btn{min-height:36px}
 .more-sub .sheet-title{margin:8px 0 10px}
 .more-sub .ai-log{height:220px}
 .evil-toggle{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:8px;cursor:pointer}
+/* 邪恶密语列表：固定高度 + 独立滚动条（桌面端此前无法滚动） */
+.evil-monitor{max-height:calc(100dvh - 290px - env(safe-area-inset-bottom));min-height:170px;overflow-y:auto;overscroll-behavior:contain;
+  background:#15131d;border:1px solid rgba(224,98,112,.45);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:6px;
+  scrollbar-width:thin;scrollbar-color:#7a5a63 transparent}
+.evil-monitor::-webkit-scrollbar{width:8px}
+.evil-monitor::-webkit-scrollbar-thumb{background:#7a5a63;border-radius:4px}
+.evil-monitor .evil-msg{max-width:100%;width:100%}
+/* 说书人裁定（注册 / 镇长代死） */
+.rule-box{background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:10px;margin-top:8px;display:flex;flex-direction:column;gap:8px}
+.rule-row{display:flex;flex-direction:column;gap:2px}
+.rule-row b{font-size:12px;color:var(--gold)}
+.rule-line{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.rule-line .input{flex:1 1 120px;min-width:0;font-size:13px;padding:7px 9px}
 
 /* 玩家端 */
 .my-role{border-radius:14px;padding:12px 13px;margin-bottom:10px}
@@ -275,11 +307,12 @@ body.m-body .btn{min-height:36px}
 .wx-log{flex:1;min-height:0}
 .wx-composer{margin-top:7px}
 
-/* ===== 说书人端新增：左上角悬浮工具 / 当前顺序悬浮窗 / 弹窗提醒 / 玩家一览 / 技能动态 / AI 短答 ===== */
-.st-float-tools{position:fixed;left:max(6px,calc(50% - 256px));top:calc(52px + env(safe-area-inset-top));z-index:72;display:flex;flex-direction:row;gap:6px}
-.st-float-btn{position:relative;width:42px;height:42px;padding:2px;border-radius:50%;border:1px solid var(--gold);background:rgba(24,21,33,.94);color:var(--gold);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;line-height:1;cursor:pointer;box-shadow:0 5px 14px rgba(0,0,0,.5)}
-.st-float-btn span{font-size:14px}
-.st-float-btn small{font-size:7px;max-width:36px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+/* ===== 说书人端新增：轮次/消息小按钮 / 当前顺序悬浮窗 / 弹窗提醒 / 玩家一览 / 技能动态 / AI 短答 ===== */
+/* 轮次与消息按钮放进顶部栏，不再悬浮遮挡内容 */
+.st-float-tools{display:flex;flex-direction:row;gap:4px;align-items:center;flex:none}
+.st-float-btn{position:relative;width:34px;height:34px;padding:1px;border-radius:50%;border:1px solid var(--gold);background:rgba(24,21,33,.94);color:var(--gold);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;line-height:1;cursor:pointer}
+.st-float-btn span{font-size:13px}
+.st-float-btn small{font-size:7px;max-width:30px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
 .st-float-btn:active{background:rgba(217,177,106,.22)}
 .st-msg-dot{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:var(--evil);border:2px solid #14121b;box-shadow:0 0 0 3px rgba(224,98,112,.28)}
 .turn-float{position:fixed;left:50%;transform:translateX(-50%);top:calc(98px + env(safe-area-inset-top));width:min(calc(100% - 16px),480px);z-index:66;background:rgba(28,24,40,.97);border:1px solid var(--gold);border-radius:13px;padding:9px 11px;box-shadow:0 12px 30px rgba(0,0,0,.6);font-size:12px;backdrop-filter:blur(8px)}

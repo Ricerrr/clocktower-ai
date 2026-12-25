@@ -815,7 +815,7 @@ $('moreTabs').querySelectorAll('.chat-tab').forEach(el => {
     const t = el.dataset.mtab;
     state.moreTab = t;
     $('moreTabs').querySelectorAll('.chat-tab').forEach(x => x.classList.toggle('active', x === el));
-    ['sheet', 'status', 'record', 'ai', 'evil'].forEach(k => {
+    ['sheet', 'status', 'rules', 'record', 'ai', 'evil'].forEach(k => {
       const box = $('mtab' + k.charAt(0).toUpperCase() + k.slice(1));
       if (box) box.classList.toggle('active', k === t);
     });
@@ -844,6 +844,7 @@ function renderDesk() {
   renderDM();
   renderApprovals();
   renderMorePage();
+  renderRulePanel();
   renderTurnFloat();
   renderSkillFeed();
   renderPlayerDirectory();
@@ -1268,18 +1269,87 @@ function renderStatusBoard() {
     ? entries.map(e => `<div class="rec-row ${e.secret ? 'secret' : ''}"><span class="rec-meta">${e.day}${e.phase === 'night' ? '夜' : '天'}${e.secret ? ' · 私密' : ''}</span> ${e.actorName ? `<b>${esc(e.actorName)}</b> ` : ''}${esc(e.text)}</div>`).join('')
     : '<span class="hint">本局暂无记录</span>';
 }
+// ---------------- 说书人裁定：注册（隐士 / 间谍）与镇长代死 ----------------
+function renderRulePanel() {
+  const view = state.view;
+  const regSel = $('regPlayer'), roleSel = $('regRole'), mayorSel = $('mayorPick');
+  if (!view || !regSel || !roleSel || !mayorSel) return;
+  const players = view.grimoire || [];
+  const chars = Object.values(view.script?.characters || {});
+  const prev = { p: regSel.value, a: $('regAlign')?.value, r: roleSel.value, d: $('regDemon')?.value, m: mayorSel.value };
+  regSel.innerHTML = players.map(p => `<option value="${p.id}">${p.seat}号 ${esc(p.name)}${p.roleName ? '（' + esc(p.roleName) + '）' : ''}</option>`).join('')
+    || '<option value="">暂无玩家</option>';
+  roleSel.innerHTML = '<option value="">角色：默认</option>' + chars.map(c => `<option value="${c.id}">当作：${esc(c.name)}</option>`).join('');
+  mayorSel.innerHTML = '<option value="mayorDies">镇长本人死亡</option>'
+    + players.filter(p => p.alive).map(p => `<option value="${p.id}">${p.seat}号 ${esc(p.name)} 代镇长死</option>`).join('');
+  const reg = view.registration || {};
+  const keepP = prev.p && regSel.querySelector(`option[value="${prev.p}"]`) ? prev.p : (regSel.options[0]?.value || '');
+  regSel.value = keepP;
+  const cur = reg[regSel.value] || {};
+  $('regAlign').value = cur.align || prev.a || '';
+  roleSel.value = cur.asRoleId || (roleSel.querySelector(`option[value="${prev.r}"]`) ? prev.r : '');
+  $('regDemon').value = cur.demon === true ? '1' : cur.demon === false ? '0' : (prev.d || '');
+  const mc = view.mayorChoice;
+  mayorSel.value = mc ? (mc.mayorDies ? 'mayorDies' : (mc.targetId && mayorSel.querySelector(`option[value="${mc.targetId}"]`) ? mc.targetId : 'mayorDies')) : (mayorSel.querySelector(`option[value="${prev.m}"]`) ? prev.m : 'mayorDies');
+
+  const post = (path, body = {}) => api(`/api/games/${state.gameId}/${path}`, 'POST', { stKey: state.stKey, ...body });
+  if ($('regApply')) $('regApply').onclick = () => {
+    const patch = {};
+    const a = $('regAlign').value; if (a) patch.align = a;
+    const r = roleSel.value; if (r) patch.asRoleId = r;
+    const d = $('regDemon').value; if (d === '1') patch.demon = true; else if (d === '0') patch.demon = false;
+    if (!Object.keys(patch).length) return toast('请至少选择一项要裁定的内容');
+    post('st/registration', { playerId: regSel.value, patch })
+      .then(() => { toast('注册裁定已生效'); refreshView(); }).catch(e => toast(e.message));
+  };
+  if ($('regClear')) $('regClear').onclick = () => {
+    post('st/registration', { playerId: regSel.value, patch: null })
+      .then(() => { toast('已恢复默认注册'); refreshView(); }).catch(e => toast(e.message));
+  };
+  if ($('mayorSet')) $('mayorSet').onclick = () => {
+    const v = mayorSel.value;
+    const patch = v === 'mayorDies' ? { mayorDies: true } : { targetId: v };
+    post('st/mayor-choice', { patch })
+      .then(() => { toast('镇长代死裁定已设定'); refreshView(); }).catch(e => toast(e.message));
+  };
+  if ($('mayorReset')) $('mayorReset').onclick = () => {
+    post('st/mayor-choice', { patch: null })
+      .then(() => { toast('已恢复默认裁定'); refreshView(); }).catch(e => toast(e.message));
+  };
+  // 邪恶信息模式：官方口径（5–6 人局邪恶互不知情）/ 产品口径（全人数互认）
+  const modeSel = $('evilMode');
+  if (modeSel) modeSel.value = view.settings?.evilInfoMode === 'full' ? 'full' : 'official';
+  if ($('evilModeApply')) $('evilModeApply').onclick = () => {
+    const mode = modeSel.value === 'full' ? 'full' : 'official';
+    post('st/evil-info-mode', { mode })
+      .then(r => {
+        toast(mode === 'full' ? '已切换为产品口径：全人数互认' : '已切换为官方口径：5–6 人局邪恶互不知情');
+        refreshView();
+      }).catch(e => toast(e.message));
+  };
+}
 function renderEvilMonitor() {
   const view = state.view;
-  if (!view) return;
   const toggle = $('evilViewToggle');
   if (toggle) toggle.checked = !!view.settings?.stCanViewEvilChat;
   const list = view.evilChatVisible || null;
   const sig = [!!view.settings?.stCanViewEvilChat, view.evilChatOpen ? 1 : 0, list ? list.length + '|' + (list[list.length - 1]?.at || '') : 'hidden'].join('|');
   if (state.evilSig === sig) return;
   state.evilSig = sig;
-  $('evilMonitor').innerHTML = list
+  const box = $('evilMonitor');
+  // 记录是否停在底部：新消息进来时自动跟随，否则保留玩家自己的阅读位置
+  const wasAtBottom = box ? (box.scrollHeight - box.scrollTop - box.clientHeight) < 48 : true;
+  box.innerHTML = list
     ? (list.length ? list.map(m => `<div class="evil-msg"><b>${esc(m.name)}：</b>${esc(m.text)}</div>`).join('') : '<div class="hint">密语室暂无消息</div>')
     : `<div class="hint">密语室${view.evilChatOpen ? '已开启' : '未开启'}。内容默认对说书人不可见，符合官方规则；需要线下核对时可打开上方开关。</div>`;
+  const meta = $('evilMeta');
+  if (meta) {
+    const last = list && list.length ? list[list.length - 1] : null;
+    meta.textContent = list
+      ? `密语 ${list.length} 条${last ? ' · 最新 ' + new Date(last.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : ''}`
+      : `密语室${view.evilChatOpen ? '已开启' : '未开启'}（内容默认对说书人不可见）`;
+  }
+  if (box && wasAtBottom) box.scrollTop = box.scrollHeight;
 }
 $('evilViewToggle').onchange = e => api(`/api/games/${state.gameId}/st/evil-visibility`, 'POST', { stKey: state.stKey, visible: e.target.checked })
   .then(() => refreshView()).catch(err => toast(err.message));

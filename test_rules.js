@@ -126,17 +126,16 @@ t('提名阶段无待定者（无人过半/平票）→ 今日无处决并入夜
 });
 
 // 3. 死亡玩家规则
-t('死亡玩家不能发起提名、可被提名；死亡玩家只能投一次赞成幽灵票', () => {
+t('死亡玩家不能发起提名、可被提名；幽灵票举手即消耗（无论赞成或反对）', () => {
   const g = gameWithRoles(ROLES8); toDay(g);
   g.players.find(p => p.id === 'P6').alive = false;
   E.startNominationPhase(g);
   assert.throws(() => E.nominate(g, 'P6', 'P1'), /死亡玩家不能发起提名/);
   E.nominate(g, 'P1', 'P6');
   const n = g.dayState.currentNomination;
+  // 官方：死者举手投票即失去这次投票机会（无论投赞成还是反对）
   E.castVote(g, 'P6', 'P6', false);
-  assert.strictEqual(g.players.find(p => p.id === 'P6').ghostVote, true, '不投赞成票不消耗幽灵票');
-  E.castVote(g, 'P6', 'P6', true);
-  assert.strictEqual(g.players.find(p => p.id === 'P6').ghostVote, false, '投出赞成票后消耗幽灵票');
+  assert.strictEqual(g.players.find(p => p.id === 'P6').ghostVote, false, '举手投票即消耗幽灵票');
   assert.throws(() => E.castVote(g, 'P6', 'P6', true), /幽灵票已用完/);
   assert(n);
 });
@@ -340,25 +339,32 @@ t('问答不确认玩家是否中毒/醉酒，不泄露他人身份', () => {
   assert(b.includes('不能透露'));
 });
 
-t('邪恶阵营从开局起互认并开放群聊（所有人数局）；善良玩家拿不到任何队友信息', () => {
+t('邪恶阵营互认与群聊：7 人及以上正常互认；5–6 人局按官方小人数局规则互不知情', () => {
   const mk = n => {
     const players = Array.from({ length: n }, (_, i) => ({ id: 'P' + (i + 1), name: 'P' + (i + 1), profile: { level: 'veteran', strengths: [], prefersEvil: false } }));
     return E.createGame({ scriptId: 'trouble_brewing', players });
   };
+  // ---- 6 人局：官方 Teensyville —— 邪恶阵营互不知情，群聊不开，视图不泄露 ----
   const g6 = mk(6);
   E.executeNightStep(g6);
-  assert.strictEqual(g6.evilChatOpen, true, '所有人数局都应开放邪恶群聊');
+  assert.strictEqual(g6.evilChatOpen, false, '5–6 人局按官方规则不开放邪恶群聊');
   const evil6 = g6.players.filter(p => g6.script.characters[p.roleId].alignment === 'evil');
-  assert(evil6.every(p => g6.messages.private[p.id].some(m => m.text.includes('邪恶阵营'))), '所有邪恶玩家应收到阵营互认信息');
+  assert(!evil6.some(p => (g6.messages.private[p.id] || []).some(m => m.text.includes('邪恶阵营'))),
+    '5–6 人局邪恶玩家不应收到互认信息');
   const evilView6 = E.getPlayerView(g6, evil6[0].id);
-  assert(Array.isArray(evilView6.evilMembers) && evilView6.evilMembers.some(m => m.roleName), '邪恶玩家视图应直接包含队友角色');
+  assert(evilView6.evilMembers === null && evilView6.evilChat === null, '5–6 人局邪恶玩家视图不得包含队友角色与群聊');
   const good6 = g6.players.find(p => g6.script.characters[p.roleId].alignment === 'good');
   const goodView6 = E.getPlayerView(g6, good6.id);
   assert(goodView6.evilChat === null && goodView6.evilMembers === null, '善良玩家不得看到邪恶群聊与队友角色');
 
+  // ---- 8 人局：正常互认 ----
   const g8 = mk(8);
   E.executeNightStep(g8);
   assert.strictEqual(g8.evilChatOpen, true);
+  const evil8 = g8.players.filter(p => g8.script.characters[p.roleId].alignment === 'evil');
+  assert(evil8.every(p => g8.messages.private[p.id].some(m => m.text.includes('邪恶阵营'))), '邪恶玩家应收到阵营互认信息');
+  const evilView8 = E.getPlayerView(g8, evil8[0].id);
+  assert(Array.isArray(evilView8.evilMembers) && evilView8.evilMembers.some(m => m.roleName), '邪恶玩家视图应直接包含队友角色');
   const demon = g8.players.find(p => g8.script.characters[p.roleId].type === 'demon');
   assert(g8.messages.private[demon.id].some(m => m.text.includes('你的爪牙')), '恶魔应得知爪牙');
 });
@@ -385,14 +391,14 @@ t('死亡玩家失去能力：已死亡的贞洁者被提名不会触发处决',
   assert.strictEqual(g.dayState.nominations.length, 1);
 });
 
-t('僧侣不能守护自己、占卜师不能重复选同一人', () => {
+t('僧侣不能守护自己；占卜师允许两次选同一人（官方：可选同一人两次）', () => {
   const g = gameWithRoles(['imp', 'monk', 'chef', 'empath', 'fortune_teller', 'soldier', 'slayer', 'mayor']);
   g.phase = 'night'; g.night = { stepIndex: 0, steps: [{ step: 'monk', label: '僧侣' }], awaiting: null, events: [], killedTonight: [], executedToday: null };
   E.executeNightStep(g);
   assert.throws(() => E.submitNightAction(g, 'P2', ['P2']), /不能选择自己/);
   g.phase = 'night'; g.night = { stepIndex: 0, steps: [{ step: 'fortune_teller', label: '占卜师' }], awaiting: null, events: [], killedTonight: [], executedToday: null };
   E.executeNightStep(g);
-  assert.throws(() => E.submitNightAction(g, 'P5', ['P1', 'P1']), /不同的玩家/);
+  assert.doesNotThrow(() => E.submitNightAction(g, 'P5', ['P1', 'P1']), '官方允许占卜师两次选同一人');
 });
 
 console.log(`\n规则闭环回归测试通过：${passed} 项`);

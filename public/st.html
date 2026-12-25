@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="mobile.css">
 <link rel="stylesheet" href="dusk.css">
 </head>
-<body class="m-body">
+<body class="m-body st-body">
 <a class="auto-link" href="player.html">进入自动主持大厅 →</a><div id="notif" class="notif"></div>
 
 <!-- ================= 0. 说书人密码登录（不能直接进入控制台） ================= -->
@@ -136,30 +136,30 @@
 
 <!-- ================= 3. 房间主界面：私信 / 魔典（圆钮） / 技能 ================= -->
 <section id="screenDesk" class="m-screen hidden">
-  <header class="m-top">
-    <div class="mt-txt"><div class="mt-title" id="deskTitle">房间</div><div class="mt-sub"><span id="phaseBadge"></span> · <span id="roundBadge"></span></div></div>
-    <div class="mt-right">
-      <span id="liveDot" class="live-dot"></span>
-      <button id="deskClose" class="btn btn-danger btn-sm" title="一键关闭房间：所有玩家断开，房间号失效">关闭房间</button>
-      <button id="backLobby" class="btn btn-ghost btn-sm">退出</button>
-    </div>
-  </header>
+    <header class="m-top">
+      <div class="mt-txt"><div class="mt-title" id="deskTitle">房间</div><div class="mt-sub"><span id="phaseBadge"></span> · <span id="roundBadge"></span></div></div>
+      <div class="mt-right">
+        <!-- 现在轮到谁（点击跳转）/ 玩家消息红点 -->
+        <div id="stFloatTools" class="st-float-tools">
+          <button id="stTurnBtn" class="st-float-btn" title="查看现在轮到谁，点击跳到该玩家">
+            <span>▶</span><small id="stTurnBtnLabel">轮次</small>
+          </button>
+          <button id="stMsgBtn" class="st-float-btn" title="玩家消息">
+            <span>✉</span><i id="stMsgDot" class="st-msg-dot hidden"></i>
+          </button>
+        </div>
+        <span id="liveDot" class="live-dot"></span>
+        <button id="deskClose" class="btn btn-danger btn-sm" title="一键关闭房间：所有玩家断开，房间号失效">关闭房间</button>
+        <button id="backLobby" class="btn btn-ghost btn-sm">退出</button>
+      </div>
+    </header>
 
-  <!-- 左上角悬浮小按钮：现在轮到谁（点击跳转）/ 玩家消息（右下角红点） -->
-  <div id="stFloatTools" class="st-float-tools">
-    <button id="stTurnBtn" class="st-float-btn" title="查看现在轮到谁，点击跳到该玩家">
-      <span>▶</span><small id="stTurnBtnLabel">轮次</small>
-    </button>
-    <button id="stMsgBtn" class="st-float-btn" title="玩家消息">
-      <span>✉</span><i id="stMsgDot" class="st-msg-dot hidden"></i>
-    </button>
-  </div>
-  <!-- 当前顺序悬浮窗 -->
-  <div id="turnFloat" class="turn-float hidden"></div>
-  <!-- 说书人技能/操作弹窗提醒 -->
-  <div id="stAlertStack" class="st-alert-stack"></div>
+    <!-- 当前顺序悬浮窗 -->
+    <div id="turnFloat" class="turn-float hidden"></div>
+    <!-- 说书人技能/操作弹窗提醒 -->
+    <div id="stAlertStack" class="st-alert-stack"></div>
 
-  <div class="m-app" style="padding-top:48px;padding-bottom:calc(176px + env(safe-area-inset-bottom))">
+  <div class="m-app" style="padding-top:8px;padding-bottom:calc(72px + env(safe-area-inset-bottom))">
     <!-- 左：私信与待核对 -->
     <section id="pageChat" class="m-page">
       <div class="chat-tabs">
@@ -222,6 +222,7 @@
       <div class="chat-tabs" id="moreTabs">
         <button class="chat-tab active" data-mtab="sheet">板子技能</button>
         <button class="chat-tab" data-mtab="status">状态栏</button>
+        <button class="chat-tab" data-mtab="rules">裁定</button>
         <button class="chat-tab" data-mtab="record">本场记录</button>
         <button class="chat-tab" data-mtab="ai">AI 裁定</button>
         <button class="chat-tab evil-tab" data-mtab="evil">邪恶密语</button>
@@ -231,6 +232,36 @@
         <div class="hint">每个玩家 / 角色的实时状态栏：存活、中毒、醉酒、守护、幽灵票、能力已用，以及预计算的邻座与邪恶距离。</div>
         <div id="statusGrid" class="status-grid"></div>
         <div id="derivedBox" class="derived-box"></div>
+      </div>
+      <div id="mtabRules" class="more-sub">
+        <div class="hint">官方规则里「由说书人决定」的两处裁定都在这里：隐士 / 间谍 被当作什么（注册），以及镇长夜里由谁代死。留空＝官方默认。</div>
+        <div class="rule-box">
+          <div class="rule-row"><b>邪恶信息模式</b><span class="hint">官方口径：5–6 人局时邪恶阵营互不知情（恶魔没有三个伪装，邪恶群聊也不开）。产品口径：任何人数都互认并开放群聊。切换会立即对玩家端生效。</span></div>
+          <div class="rule-line">
+            <select id="evilMode" class="input">
+              <option value="official">官方口径（5–6 人局互不知情）</option>
+              <option value="full">产品口径（全人数互认）</option>
+            </select>
+            <button id="evilModeApply" class="btn btn-accent btn-sm">应用</button>
+          </div>
+        </div>
+        <div class="rule-box">
+          <div class="rule-row"><b>注册裁定</b><span class="hint">隐士 / 间谍 被查验或探查时，说书人决定他被当作哪个阵营或角色。默认：隐士被当作邪恶、间谍被当作善良、隐士不算恶魔。</span></div>
+          <div class="rule-line">
+            <select id="regPlayer" class="input"></select>
+            <select id="regAlign" class="input"><option value="">阵营：默认</option><option value="evil">当作邪恶</option><option value="good">当作善良</option></select>
+            <select id="regRole" class="input"><option value="">角色：默认</option></select>
+            <select id="regDemon" class="input"><option value="">恶魔位：默认</option><option value="1">当作恶魔</option><option value="0">不当恶魔</option></select>
+            <button id="regApply" class="btn btn-accent btn-sm">应用</button>
+            <button id="regClear" class="btn btn-ghost btn-sm">清除</button>
+          </div>
+          <div class="rule-row"><b>镇长代死</b><span class="hint">恶魔夜里攻击镇长时，由说书人决定镇长是否真的死、是否由他人代死（替代者是死者 / 士兵 / 被守护者时今晚无人死亡）。</span></div>
+          <div class="rule-line">
+            <select id="mayorPick" class="input"></select>
+            <button id="mayorSet" class="btn btn-accent btn-sm">设定</button>
+            <button id="mayorReset" class="btn btn-ghost btn-sm">恢复默认</button>
+          </div>
+        </div>
       </div>
       <div id="mtabRecord" class="more-sub">
         <div class="hint">公开事件（提名、投票、处决、公开能力）与私密事件分开标记；玩家问答只能检索到公开部分。</div>
@@ -247,7 +278,8 @@
       </div>
       <div id="mtabEvil" class="more-sub">
         <label class="evil-toggle"><input type="checkbox" id="evilViewToggle"> 说书人查看密语内容（默认关闭，符合官方规则）</label>
-        <div id="evilMonitor" class="hint"></div>
+        <div id="evilMeta" class="hint">密语室</div>
+        <div id="evilMonitor" class="evil-monitor"></div>
       </div>
     </section>
   </div>

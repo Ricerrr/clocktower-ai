@@ -36,12 +36,16 @@ const st = E.getStorytellerView(g);
 assert.strictEqual(st.grimoire.length, 8);
 log('✓ 权限隔离: 玩家仅见自己的角色，魔典仅在说书人视角');
 
-// 5. 私聊说书人保密问答
+// 5. 私聊说书人保密问答（权限网关：善良方一律拒绝；真邪恶按首夜互认据实回答）
 const ans1 = E.askStoryteller(g, p0.id, '谁是恶魔？');
-assert(ans1.includes('不能透露'));
+if (v0.me.role.alignment === 'evil') {
+  assert(/邪恶互认/.test(ans1), '邪恶方应按首夜互认据实回答：' + ans1);
+} else {
+  assert(ans1.includes('不能透露'), '善良方问身份应被拒绝：' + ans1);
+}
 const ans2 = E.askStoryteller(g, p0.id, '我的角色是什么？');
 assert(ans2.includes('你的角色是'));
-log('✓ 说书人问答: 拒答他人身份，据实回答本人角色');
+log('✓ 说书人问答: 善良方拒答他人身份，真邪恶据实回答本人角色');
 
 // 6. 首夜顺序执行
 let steps = 0, actions = 0;

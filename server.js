@@ -613,6 +613,29 @@ app.post('/api/games/:id/st/evil-visibility', wrap((req, res) => {
   ok(res, { visible: E.setEvilChatVisibility(g, req.body.visible) });
 }));
 
+// 注册裁定：官方「隐士 / 间谍 被探查时可被当作别的阵营或角色，由说书人决定」
+app.post('/api/games/:id/st/registration', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.body.stKey);
+  const playerId = String(req.body.playerId || '');
+  const patch = req.body.patch === null ? null : (req.body.patch || {});
+  ok(res, E.setRegistration(g, playerId, patch));
+}));
+
+// 镇长夜里代死裁定：官方「由说书人决定镇长是否真的死 / 是否由他人代死」
+app.post('/api/games/:id/st/mayor-choice', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.body.stKey);
+  ok(res, E.setMayorChoice(g, req.body.patch === null ? null : (req.body.patch || {})));
+}));
+
+// 邪恶信息模式：官方口径（5–6 人局邪恶互不知情）/ 产品口径（全人数互认）
+app.post('/api/games/:id/st/evil-info-mode', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.body.stKey);
+  ok(res, E.setEvilInfoMode(g, req.body.mode));
+}));
+
 // ---------------- 照片 / 板面代码识别 ----------------
 async function visionExtract(image) {
   const apiKey = process.env.BOTC_VISION_API_KEY;
