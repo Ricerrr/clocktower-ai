@@ -27,6 +27,14 @@ function setScreens() {
   $id('tGame').classList.toggle('hidden', !(okAuth && T.gameId && T.stView));
   setText('authState', T.authOff ? '免密模式（未启用说书人密码）' : (T.session ? '说书人已登录' : '说书人未登录'));
   $id('logoutBtn').classList.toggle('hidden', !T.session || T.authOff);
+  const tg = $id('tAuthToggle');
+  if (tg) {
+    const on = !(CONFIG && CONFIG.authRequired === false);
+    tg.textContent = on ? '说书人密码：已启用' : '说书人密码：免密';
+    tg.classList.toggle('btn-accent', on);
+    tg.classList.toggle('btn-ghost', !on);
+    tg.title = on ? '点击关闭密码保护：打开 /st.html 直接进入控制台，无需输入密码' : '点击启用密码保护：/st.html 需先输入说书人密码';
+  }
 }
 
 function showLogin(msg) {
@@ -63,6 +71,24 @@ $id('tPw').onkeydown = e => { if (e.key === 'Enter') $id('tLoginBtn').click(); }
 $id('logoutBtn').onclick = async () => {
   try { await api('/api/auth/st/logout', 'POST', {}); } catch (e) {}
   showLogin('已退出登录');
+};
+// 切换说书人密码保护：关闭后 /st.html 与测试台都免密进入（本地自用最常用）
+$id('tAuthToggle').onclick = async () => {
+  const nowOn = !(CONFIG && CONFIG.authRequired === false);
+  const next = !nowOn;
+  if (next && !confirm('启用说书人密码保护？\n之后打开 /st.html 需要先输入密码（密码可在说书人端「修改说书人密码」查看或更改）。\n从测试台用「打开说书人端」进入仍可直接用房间密钥进入。')) return;
+  const btn = $id('tAuthToggle'); btn.disabled = true;
+  try {
+    const j = await api('/api/auth/st/require-auth', 'POST', { required: next });
+    CONFIG.authRequired = j.authRequired;
+    if (j.session) { T.session = j.session; localStorage.setItem('ct_st_session', j.session); }
+    if (!j.authRequired) { T.authOff = true; T.session = ''; localStorage.removeItem('ct_st_session'); }
+    else { T.authOff = false; if (!T.session) { await ensureAuth(); } }
+    setScreens();
+    toast(j.authRequired ? '已启用说书人密码保护' : '已关闭密码保护：说书人端现在免密进入');
+    if (j.authRequired && j.password) toast('当前说书人密码：' + j.password);
+  } catch (e) { toast(e.message); }
+  finally { btn.disabled = false; }
 };
 
 /* ---------------- 创建房间表单 ---------------- */
@@ -330,6 +356,25 @@ async function loadRooms(){
   }
 }
 $id('refreshRooms').onclick=loadRooms;
+// 一键清空所有房间：逐个关闭（服务端同一套删除逻辑），保证玩家端立刻收到断开推送
+$id('clearRooms').onclick=async()=>{
+  const btn=$id('clearRooms');btn.disabled=true;
+  try{
+    const {rooms}=await api('/api/rooms');
+    if(!rooms.length){toast('当前没有房间');return;}
+    if(!confirm('永久删除全部 '+rooms.length+' 个房间？\n所有玩家会立刻断开，房间号与进度无法恢复。'))return;
+    let ok=0,fail=0;
+    for(const r of rooms){
+      try{await api('/api/games/'+encodeURIComponent(r.id)+'/close','POST',{});ok++;}
+      catch(e){fail++;}
+    }
+    stopPolling();T.gameId=T.stKey=T.entriesSig=T.headerSig='';T.stView=null;
+    localStorage.removeItem('ct_test_room');localStorage.removeItem('ct_test_key');
+    setScreens();renderScript();loadRooms();
+    toast('已删除 '+ok+' 个房间'+(fail?'，'+fail+' 个失败':''));
+  }catch(e){toast(e.message)}
+  finally{btn.disabled=false}
+};
 setInterval(()=>{if(!document.hidden)loadRooms()},5000);
 (async function init() {
   try {

@@ -1412,9 +1412,35 @@ function showLogin(msg) {
   const err = $('loginErr'); if (err) err.textContent = msg || '';
   setTimeout(() => { const el = $('stPw'); if (el) el.focus(); }, 60);
 }
+// 「说书人密码」开关：本地自用可一键免密；开启时需要密码才能进入控制台
+function renderAuthToggle() {
+  const btn = $('toggleAuthBtn'); if (!btn) return;
+  const on = !(CONFIG && CONFIG.authRequired === false);
+  btn.textContent = on ? '说书人密码：已启用' : '说书人密码：免密';
+  btn.title = on ? '点击关闭密码保护：打开本页面直接进入控制台' : '点击启用密码保护：进入控制台需先输入密码';
+}
+$('toggleAuthBtn').onclick = async () => {
+  const nowOn = !(CONFIG && CONFIG.authRequired === false);
+  const next = !nowOn;
+  if (next && !confirm('启用说书人密码保护？\n之后打开说书人端需要先输入密码。密码可在下方「修改说书人密码」查看或更改。')) return;
+  const btn = $('toggleAuthBtn'); btn.disabled = true;
+  try {
+    const j = await api('/api/auth/st/require-auth', 'POST', { required: next });
+    CONFIG.authRequired = j.authRequired;
+    if (j.session) { state.session = j.session; localStorage.setItem('ct_st_session', j.session); }
+    if (!j.authRequired) { state.session = ''; localStorage.removeItem('ct_st_session'); }
+    { const el = $('stLogoutBtn'); if (el) el.style.display = j.authRequired ? '' : 'none'; }
+    renderAuthToggle();
+    toast(j.authRequired ? '已启用说书人密码保护' : '已关闭密码保护：说书人端现在免密进入');
+    if (j.authRequired && j.password) toast('当前说书人密码：' + j.password);
+  } catch (e) { toast(e.message); }
+  finally { btn.disabled = false; }
+};
 async function ensureStAuth() {
   // 服务端未启用说书人密码保护（默认）：免密直接进入控制台
   if (CONFIG && CONFIG.authRequired === false) return true;
+  // 从测试台进入（room+key 直达）：房间密钥本身即凭证，不再要求输入全局说书人密码
+  if (SOLO && state.gameId && state.stKey) return true;
   if (!state.session) return false;
   try { const j = await api('/api/auth/st/session'); if (j.valid) return true; } catch (e) {}
   state.session = ''; localStorage.removeItem('ct_st_session');
@@ -1422,9 +1448,10 @@ async function ensureStAuth() {
 }
 async function bootMain() {
   loadReadState();
-  if (EMBED) ['changePwBtn', 'stLogoutBtn', 'waitBack', 'backLobby'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
-  // 未启用密码保护时隐藏改密 / 退出登录按钮
-  if (CONFIG && CONFIG.authRequired === false) ['changePwBtn', 'stLogoutBtn'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
+  if (EMBED) ['changePwBtn', 'stLogoutBtn', 'waitBack', 'backLobby', 'toggleAuthBtn'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
+  // 免密模式下仍可「修改说书人密码」（备用密码），只隐藏无意义的「退出登录」
+  if (CONFIG && CONFIG.authRequired === false) { const el = $('stLogoutBtn'); if (el) el.style.display = 'none'; }
+  renderAuthToggle();
   $('lanInfo').textContent = `局域网：${shareBase()}`;
   const defaultId = state.scripts.find(s => s.id === 'trouble_brewing')?.id || state.scripts[0]?.id;
   if (defaultId && !state.selected) selectScript(defaultId);

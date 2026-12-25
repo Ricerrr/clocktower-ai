@@ -16,6 +16,7 @@
   </div>
   <div class="topbar-right">
     <span id="authState" class="pill">说书人未登录</span>
+    <button id="tAuthToggle" class="btn btn-ghost btn-sm" title="切换说书人密码保护：关闭后打开 /st.html 直接进入控制台，无需输入密码">说书人密码：免密</button>
     <button id="logoutBtn" class="btn btn-ghost btn-sm hidden">退出说书人登录</button>
     <a class="btn btn-ghost btn-sm" href="st.html">说书人端</a>
     <a class="btn btn-ghost btn-sm" href="player.html">玩家端</a>
@@ -26,7 +27,7 @@
   <!-- 登录 -->
   <section id="tLogin" class="card t-login hidden">
     <div class="card-head"><h2>说书人密码登录</h2><span class="pill">与 /st.html 同一个密码</span></div>
-    <p class="hint">测试台需要说书人权限才能创建房间、添加机器人。密码在服务端控制台 / <code>data/auth.json</code> 中（也可用环境变量 <code>BOTC_ST_PASSWORD</code> 指定）。</p>
+    <p class="hint">当前已开启说书人密码保护，测试台需要登录后才能创建房间、添加机器人。密码在服务端控制台 / <code>data/auth.json</code> 中（也可用环境变量 <code>BOTC_ST_PASSWORD</code> 指定）。若只是本地自用，可点右上角「说书人密码：已启用」一键关闭，之后免密进入。</p>
     <div class="row">
       <input id="tPw" type="password" class="input grow" placeholder="请输入说书人密码" autocomplete="current-password">
       <button id="tLoginBtn" class="btn btn-accent">登录</button>
@@ -98,7 +99,10 @@
     </div>
   </section>
   <section class="card hidden" id="roomPanel" style="margin-top:16px">
-    <div class="card-head"><h2>全部房间 · <span id="roomTotal">0</span></h2><button class="btn btn-sm" id="refreshRooms">刷新</button></div>
+    <div class="card-head"><h2>全部房间 · <span id="roomTotal">0</span></h2><span style="display:flex;gap:8px;align-items:center">
+      <button class="btn btn-sm" id="refreshRooms">刷新</button>
+      <button class="btn btn-danger btn-sm" id="clearRooms">清空全部房间</button>
+    </span></div>
     <div id="roomList" aria-live="polite"></div>
   </section>
 </main>

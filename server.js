@@ -146,6 +146,20 @@ app.post('/api/auth/st/password', wrap((req, res) => {
   AUTH.destroySession(sessionOf(req));
   ok(res, { changed: true });
 }));
+// 一键切换「说书人是否需要密码」：说书人本地自用时关掉即可免密进入控制台与测试台。
+// 开启后可用当前会话继续操作；关闭后立即生效（不再需要登录）。
+app.post('/api/auth/st/require-auth', wrap((req, res) => {
+  requireSTAuth(req);
+  const on = !!req.body?.required;
+  const now = AUTH.setRequireAuth(on);
+  // 开启密码保护时为当前调用者签发会话，避免刚开启就被自己的新规则挡在门外
+  if (now && !AUTH.checkSession(sessionOf(req))) {
+    const s = AUTH.createSession();
+    ok(res, { authRequired: now, password: AUTH.getPassword(), session: s.token });
+    return;
+  }
+  ok(res, { authRequired: now, password: now ? AUTH.getPassword() : null });
+}));
 
 // 客户端脚本报错上报（页面异常 / 未捕获 Promise 等），写入 data/logs/error.log
 const clientErrHits = new Map();

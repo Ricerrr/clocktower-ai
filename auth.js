@@ -45,10 +45,21 @@ function safeEqual(a, b) {
 function getPassword() { return load().password; }
 function usingEnvPassword() { return !!process.env.BOTC_ST_PASSWORD; }
 // 是否启用说书人密码保护：默认关闭（打开 /st.html 直接进入控制台，无需密码）；
-// 设置环境变量 BOTC_REQUIRE_AUTH=1 可重新启用自己的密码登录
-function authRequired() { return process.env.BOTC_REQUIRE_AUTH === '1'; }
+// 优先级：环境变量 BOTC_REQUIRE_AUTH=1 > data/auth.json 里的 requireAuth 开关 > 默认免密
+function authRequired() {
+  if (process.env.BOTC_REQUIRE_AUTH === '1') return true;
+  if (process.env.BOTC_REQUIRE_AUTH === '0') return false;
+  return !!load().requireAuth;
+}
 function wasGeneratedNow() { load(); return generatedNow; }
 function checkPassword(pw) { return typeof pw === 'string' && pw.length > 0 && safeEqual(pw, load().password); }
+// 切换「是否需要说书人密码」；开启时会把密码写入缓存供登录使用
+function setRequireAuth(on) {
+  const c = load();
+  c.requireAuth = !!on;
+  save();
+  return !!c.requireAuth;
+}
 
 function prune() {
   const c = load(); const now = Date.now();
@@ -83,4 +94,4 @@ function changePassword(oldPw, newPw) {
   return true;
 }
 
-module.exports = { AUTH_FILE, getPassword, wasGeneratedNow, usingEnvPassword, authRequired, checkPassword, createSession, checkSession, destroySession, changePassword };
+module.exports = { AUTH_FILE, getPassword, wasGeneratedNow, usingEnvPassword, authRequired, setRequireAuth, checkPassword, createSession, checkSession, destroySession, changePassword };

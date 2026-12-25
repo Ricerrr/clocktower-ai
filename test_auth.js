@@ -231,6 +231,83 @@ const raw = (path, opts) => fetch(/^https?:/.test(path) ? path : BASE + path, op
   SESSION = (await api('/api/auth/st/login', { password: OLD_PW })).token;
   ok('HTTP：修改说书人密码（校验原密码、旧会话失效、新密码生效、已恢复原密码）');
 
+  // 8) 一键开关说书人密码保护（页面可切换，持久化在 data/auth.json）
+  //    注意：本测试服务以 BOTC_REQUIRE_AUTH=1 启动，环境变量优先级高于页面开关，
+  //    因此这里验证接口在「已启用」状态下可用、且返回当前密码；免密切换由下一段独立服务覆盖。
+  const cfgOn = await raw(`${BASE}/api/config`).then(r => r.json());
+  assert(cfgOn.authRequired === true, '环境变量 BOTC_REQUIRE_AUTH=1 时应保持密码保护开启');
+  const sw = await api('/api/auth/st/require-auth', { required: true });
+  assert(sw.ok && sw.authRequired === true && typeof sw.password === 'string' && sw.password.length > 0,
+    '开启密码保护时应返回当前说书人密码');
+  ok('HTTP：/api/auth/st/require-auth 可读取并维持密码保护状态（返回当前密码）');
+
+  // 9) 免密默认服务上验证开关的两个方向（另起一台「免密」服务）
+  {
+    const FREE_DIR = path.join(TMP, 'free');
+    const FREE_PORT = PORT + 1 + Math.floor(Math.random() * 100);
+    const freeChild = spawn(process.execPath, ['server.js'], {
+      cwd: __dirname,
+      env: { ...process.env, PORT: String(FREE_PORT), BOTC_HOST: '127.0.0.1', BOTC_DATA_DIR: FREE_DIR },
+      stdio: 'ignore',
+    });
+    const freeBase = `http://127.0.0.1:${FREE_PORT}`;
+    let freeSession = '';
+    const freeApi = async (p, body, method) => {
+      const headers = body ? { 'Content-Type': 'application/json' } : {};
+      if (freeSession) headers['x-st-session'] = freeSession;
+      const r = await fetch(freeBase + p, {
+        method: method || (body ? 'POST' : 'GET'),
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.ok === false) throw new Error(`${p} -> ${r.status}: ${j.error || ''}`);
+      return j;
+    };
+    try {
+      let up = false;
+      for (let i = 0; i < 60 && !up; i++) {
+        await sleep(150);
+        try { await freeApi('/api/config', null, 'GET'); up = true; } catch (e) {}
+      }
+      assert(up, '免密服务应能启动');
+
+      const c0 = await freeApi('/api/config', null, 'GET');
+      assert(c0.authRequired === false, '默认应为免密：authRequired=false');
+      const r0 = await freeApi('/api/rooms', { scriptId: 'trouble_brewing', playerCount: 5, roomName: '免密开关测试' });
+      assert(r0.ok && r0.gameId, '免密模式下应能免登录创建房间');
+
+      const on = await freeApi('/api/auth/st/require-auth', { required: true });
+      assert(on.authRequired === true && typeof on.password === 'string' && on.password.length > 0, '开启后应返回当前密码');
+      assert(typeof on.session === 'string' && on.session.length > 0, '开启时应顺带签发会话，避免把用户挡在门外');
+      freeSession = on.session;
+      const c1 = await freeApi('/api/config', null, 'GET');
+      assert(c1.authRequired === true, '开启后 /api/config 应报告需要密码');
+      let denied = false;
+      try {
+        const r = await fetch(freeBase + '/api/rooms');
+        const j2 = await r.json().catch(() => ({}));
+        denied = r.status === 401 || j2.code === 'ST_AUTH';
+      } catch (e) { denied = true; }
+      assert(denied, '开启后未登录访问受保护接口应被拒绝');
+      ok('免密开关：默认免密 → 开启后未登录访问被拒（并返回当前密码与新会话）');
+
+      const off = await freeApi('/api/auth/st/require-auth', { required: false });
+      assert(off.authRequired === false, '关闭后应立即免密');
+      const c2 = await freeApi('/api/config', null, 'GET');
+      assert(c2.authRequired === false, '关闭后 /api/config 应报告免密');
+      const r2 = await freeApi('/api/rooms', null, 'GET');
+      assert(r2.ok && Array.isArray(r2.rooms), '关闭后应能免登录读取房间列表');
+      ok('免密开关：关闭后立即恢复免密访问');
+
+      const saved = JSON.parse(fs.readFileSync(path.join(FREE_DIR, 'auth.json'), 'utf8'));
+      assert(saved.requireAuth === false, '开关状态应持久化在 data/auth.json 的 requireAuth 字段');
+      ok('免密开关：状态持久化在 data/auth.json');
+    } finally {
+      try { freeChild.kill(); } catch (e) {}
+    }
+  }
+
   console.log(`\n账号与权限测试全部通过：${passed} 项`);
   } finally {
     if (child) { try { child.kill(); } catch (e) {} }
