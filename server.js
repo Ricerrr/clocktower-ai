@@ -228,6 +228,13 @@ setInterval(()=>{
   try{Director.step(g)}catch(e){LOG.error('director',e)}
  }
 },500).unref();
+// AI 测试队友：只驱动自己的夜间行动/发言/投票，不替真人说书人推进流程
+const AITeammate = require('./ai_teammate');
+setInterval(()=>{
+ for(const g of E.aiTeammateGames()){
+  Promise.resolve(AITeammate.step(g)).catch(e=>LOG.error('ai_teammate',e));
+ }
+},500).unref();
 app.post('/api/rooms', wrap((req, res) => {
   requireSTAuth(req);
   const ai=req.body?.hostMode==='ai';
@@ -235,6 +242,13 @@ app.post('/api/rooms', wrap((req, res) => {
   const g = E.createRoom(ai?{...req.body,settings:{reviewMode:'auto',speechSeconds:60,freeSpeechSeconds:45,skillChoiceSeconds:35}}:req.body||{});
   if(ai){
     g.director={readyMode:true,seats:g.waiting.capacity,humans:g.waiting.capacity,fast:false,until:0,label:'等待准备'};
+    E.persist();
+  }
+  // AI 测试队友：仅测试用，创建房间时按指定数量补位（不超过房间容量）
+  const aiBots = Math.max(0, Math.min(Number(req.body?.aiBots) || 0, (g.waiting?.capacity || g.script.maxPlayers) - g.players.length));
+  if (aiBots > 0) {
+    g.aiTeammates = true;
+    for (let i = 0; i < aiBots; i++) E.addBot(g, { aiTeammate: true });
     E.persist();
   }
   ok(res, { gameId: g.id, stKey: g.stKey, view: E.getStorytellerView(g) });
@@ -288,11 +302,20 @@ app.post('/api/games/:id/lobby/remove', wrap((req, res) => {
   E.removeWaitingPlayer(g, req.body.playerId);
   ok(res, { view: E.getStorytellerView(g) });
 }));
+// 开局第一步：先分配角色（只生成预览，不改变阶段、不下发角色给玩家），由说书人确认后再调用 /start
+app.post('/api/games/:id/deal', wrap(async (req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.body.stKey);
+  if (g.director?.readyMode) throw Error('纯 AI 房间由全员准备触发分配与开局');
+  await Dealer.plan(g);
+  const preview = E.prepareDeal(g);
+  ok(res, { preview, view: E.getStorytellerView(g) });
+}));
 app.post('/api/games/:id/start', wrap(async (req, res) => {
   const g = requireGame(req.params.id);
   requireST(g, req.body.stKey);
   if(g.director?.readyMode)throw Error('纯 AI 房间由全员准备触发开局');
-  await Dealer.plan(g);
+  if (!g.pendingDeal) throw Error('请先分配角色，确认配角方案后再开始游戏');
   E.startGame(g);
   // 开局即按夜序自动执行：自动信息步骤依次结算，遇到玩家技能则自动私信提问并等待（超时默认不用）
   E.nightAutoRun(g);
@@ -635,6 +658,18 @@ app.post('/api/games/:id/ai/ask', wrap(async (req, res) => {
   // AI 每次都从引擎读取「当前」座位号/角色/板子/状态/本场记录快照，并按意图路由
   const r = await AI.answer({ gameId: g.id, playerId, isST, question });
   if (isST) return ok(res, r);
+
+  // 0) 本地知识库未命中：人工说书人模式交说书人核对（不走 AI）；纯 AI 模式带权限裁剪后的本局上下文直接问 AI
+  if (r.needsAI) {
+    if (g.settings.reviewMode === 'human_review') {
+      const item = E.proposeApproval(g, playerId, 'ask', question, r.answer, { blocked: r.blocked, reason: r.reason, route: r.route, needsAI: true });
+      return ok(res, { ...r, pending: true, approval: item, answer: '【已转说书人】本地知识库未命中，等待说书人确认或人工回复。' });
+    }
+    const aiText = await AI.answerWithGameContext(g, playerId, question);
+    const finalAnswer = aiText || '【说书人】我无法确认这个问题，请改问规则、角色能力或你自己的角色；涉及其他玩家身份的内容我不能透露。';
+    E.deliverPlayerAnswer(g, playerId, question, finalAnswer, { route: 'ai-context', source: 'ai-game-context', msgKind: 'answer' });
+    return ok(res, { ...r, answer: finalAnswer, pending: false, direct: true, route: 'ai-context', source: 'ai-game-context', usedAI: !!aiText });
+  }
 
   // 1) 角色技能查询（本地确定性结算）：不走 AI、不需要说书人核对，直接送达本人
   if (r.bypassApproval) {

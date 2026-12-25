@@ -361,3 +361,7 @@ body.m-body .btn{min-height:36px}
 .tl-item.secret{color:#d9b98a}
 .tl-empty{font-size:11px;color:var(--muted);line-height:1.5}
 .m-top .mt-right .btn-danger{min-height:28px!important;font-size:11px!important;padding:3px 8px!important;white-space:nowrap;flex:none}
+
+/* ===== 分配角色确认表 ===== */
+.deal-table th,.deal-table td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
+.deal-table th{color:var(--muted);font-weight:600;position:sticky;top:0;background:var(--card)}

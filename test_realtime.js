@@ -221,7 +221,8 @@ async function main() {
     }
     ok('视图隔离：玩家端只含本人与（邪恶阵营时）队友身份，不含密钥/令牌表');
 
-    // 开局 → 一次操作应触发全员各收到一份最新视图（一发多）
+    // 先分配角色（仅说书人可见），确认后才开局 → 一次操作触发全员各收到一份最新视图（一发多）
+    await api('POST', `/api/games/${gid}/deal`, { stKey });
     const before = clients.map(c => c.views.length);
     const start = await api('POST', `/api/games/${gid}/start`, { stKey });
     assert(start.status === 200, '开局失败：' + JSON.stringify(start.body));
@@ -314,6 +315,7 @@ async function main() {
     for (const pid of ids2) {
       ps2.push(await makeClient('p2:' + pid, `ws://127.0.0.1:${PORT}/ws?role=player&game=${gid2}&playerId=${encodeURIComponent(pid)}&token=${encodeURIComponent(tokens2[pid])}`));
     }
+    await api('POST', `/api/games/${gid2}/deal`, { stKey: stKey2 });
     await api('POST', `/api/games/${gid2}/start`, { stKey: stKey2 });
     await sleep(200);
     const baseSt2 = st2.views.length;

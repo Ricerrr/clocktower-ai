@@ -180,7 +180,8 @@ const raw = (path, opts) => fetch(/^https?:/.test(path) ? path : BASE + path, op
   assert(chatNoTok.status === 401 || chatNoTok.status === 403, '无令牌玩家操作应被拒绝');
   ok('玩家端隔离：无令牌/他人令牌均不能查看、订阅或在他人座位操作');
 
-  // 4) 开始游戏后机器人视角可见自己的角色
+  // 4) 先分配角色、说书人确认后再开始，机器人视角可见自己的角色
+  await api(`/api/games/${gid}/deal`, { stKey });
   await api(`/api/games/${gid}/start`, { stKey });
   const bvA2 = (await api(`/api/games/${gid}/player/${botA.id}?token=${encodeURIComponent(botA.token)}`)).view;
   assert(bvA2.me.role && bvA2.me.role.name && bvA2.phase === 'night', '开始后机器人拿到自己的角色');

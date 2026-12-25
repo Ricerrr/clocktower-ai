@@ -770,8 +770,10 @@ async function askStoryteller(text) {
   if (!q) return toast('请输入要问说书人的内容');
   const j = await api(`/api/games/${state.gameId}/ai/ask`, 'POST', { ...auth(), question: q });
   const el = $('chatInput'); if (el) el.value = '';
-  if (j.pending) toast('已发送，等待说书人确认回复');
-  else if (j.direct) toast('已由规则引擎本地结算');
+  if (j.pending) toast('本地知识库未命中，已转交说书人确认');
+  else if (j.route === 'identity') toast('本局隐藏信息，已本地拒绝回答');
+  else if (j.route === 'evil_knowledge') toast('已告知邪恶阵营互认信息');
+  else if (j.direct) toast('已由本地规则/权限网关直接结算');
   else toast('已送达');
   await refreshView();
 }

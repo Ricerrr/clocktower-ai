@@ -73,13 +73,31 @@
       <input id="roomName" class="input" placeholder="例如：周五圆桌局">
       <label class="field-label">回答模式</label>
       <select id="reviewMode" class="input">
-        <option value="human_review">真人说书人核对（AI 先出草稿）</option>
-        <option value="auto_ai">AI 自动回答</option>
+        <option value="human_review">真人说书人核对（基础问题直答，其余人工确认）</option>
+        <option value="auto_ai">纯 AI 说书人（本地知识库优先，未命中再问 AI）</option>
+      </select>
+      <label class="field-label">AI 测试队友（仅测试用，不代入真实对局）</label>
+      <select id="aiBots" class="input">
+        <option value="0">不添加（全真人）</option>
+        <option value="1">1 名 AI 测试队友</option>
+        <option value="2">2 名 AI 测试队友</option>
+        <option value="3">3 名 AI 测试队友</option>
+        <option value="4">4 名 AI 测试队友</option>
+        <option value="5">5 名 AI 测试队友</option>
+        <option value="6">6 名 AI 测试队友</option>
+        <option value="7">7 名 AI 测试队友</option>
+        <option value="8">8 名 AI 测试队友</option>
+        <option value="9">9 名 AI 测试队友</option>
+        <option value="10">10 名 AI 测试队友</option>
+        <option value="11">11 名 AI 测试队友</option>
+        <option value="12">12 名 AI 测试队友</option>
+        <option value="13">13 名 AI 测试队友</option>
+        <option value="14">14 名 AI 测试队友</option>
       </select>
     </div>
 
     <button id="createRoomBtn" class="btn btn-accent m-big-btn">创建房间 →</button>
-    <p class="hint" style="text-align:center">创建后把链接 / 二维码发给玩家，玩家自己进房；你可以给每人加备注、排圆桌座号，点「开始游戏」才会分配角色。</p>
+    <p class="hint" style="text-align:center">创建后把链接 / 二维码发给玩家，玩家自己进房；你可以给每人加备注、排圆桌座号，点「分配角色」先预览配角，确认后才开局。</p>
     <div class="row" style="justify-content:center;margin-top:10px">
       <button id="changePwBtn" class="btn btn-ghost btn-sm">修改说书人密码</button>
       <button id="stLogoutBtn" class="btn btn-ghost btn-sm">退出登录</button>
@@ -110,8 +128,9 @@
       <div id="waitSeats" class="wait-seats"></div>
     </div>
 
-    <button id="startGameBtn" class="btn btn-accent m-big-btn">开始游戏 · 分配角色</button>
-    <p class="hint" style="text-align:center">开始后按圆桌座号从 1 号位顺时针开始流程；开局后仍可在魔典里点座位调座。</p>
+    <button id="startGameBtn" class="btn btn-accent m-big-btn">分配角色</button>
+    <button id="dealConfirmBtn" class="btn btn-accent m-big-btn hidden">确认配角方案 · 开始首夜</button>
+    <p class="hint" style="text-align:center">第一步仅分配角色（玩家看不到自己的身份），说书人核对人数配比与方案后点「确认」才进入首夜。</p>
   </div>
 </section>
 

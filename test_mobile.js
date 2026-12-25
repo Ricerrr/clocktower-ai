@@ -216,8 +216,10 @@ async function api(path, body, method) {
   assert(s0 === 3 && s2 === 1, '改座位应与目标座位玩家互换，形成真实圆桌序号');
   ok('HTTP：说书人备注 + 调整圆桌序号（互换）');
 
+  const dealt = await api(`/api/games/${gid}/deal`, { stKey });
+  assert(dealt.preview && dealt.preview.rows.length === joined.length, '先分配角色生成预览，人数与座位一致');
   const started = await api(`/api/games/${gid}/start`, { stKey });
-  assert(started.view.phase === 'night' && started.view.grimoire.every(p => p.roleId), '开始后进入首夜并分配角色');
+  assert(started.view.phase === 'night' && started.view.grimoire.every(p => p.roleId), '确认配角后进入首夜并下发角色');
   for (const j of joined) {
     const pv = (await api(`/api/games/${gid}/player/${j.playerId}?token=${encodeURIComponent(j.token)}`)).view;
     assert(pv.phase === 'night' && pv.me.role && pv.me.role.name, '开局后玩家应看到自己的角色');

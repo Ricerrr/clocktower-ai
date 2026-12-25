@@ -433,7 +433,8 @@ $('createRoomBtn').onclick = async () => {
   try {
     const j = await api('/api/rooms', 'POST', {
       scriptId: state.selected.id, roomName: $('roomName').value.trim() || undefined,
-      playerCount: state.count, settings: { reviewMode: $('reviewMode').value }
+      playerCount: state.count, settings: { reviewMode: $('reviewMode').value },
+      aiBots: Number($('aiBots')?.value || 0)
     });
     openHostedRoom(j);
     toast('房间已创建，把链接发给玩家吧');
@@ -472,7 +473,7 @@ function renderWaiting() {
   const players = view.grimoire.slice().sort((a, b) => a.seat - b.seat);
   const listSig = cap + '|' + players.map(p => {
     const pr = p.profile || {};
-    return [p.id, p.name, p.seat, p.remark || '', pr.level || '', (pr.strengths || []).join('+'), pr.prefersEvil ? 1 : 0].join('/');
+    return [p.id, p.name, p.seat, p.remark || '', pr.level || '', (pr.strengths || []).join('+'), pr.prefersEvil ? 1 : 0, p.aiTeammate ? 1 : 0].join('/');
   }).join('|');
   const listBox = $('waitList');
   if (listBox.dataset.sig !== listSig) {
@@ -490,7 +491,8 @@ function renderWaiting() {
         <div class="wl-mid">
           <div class="wl-name" data-pid="${esc(p.id)}" title="点这里设置熟练度与个人特点">${esc(p.name)}
             <span class="pill ${pr.level === 'newbie' ? 'gold' : ''}">${pr.level === 'newbie' ? '新人' : '老手'}</span>
-            ${p.remark ? `<small style="color:var(--muted);font-weight:400">备注：${esc(p.remark)}</small>` : ''}
+            ${p.aiTeammate ? '<span class="pill gold">AI 测试队友 · 仅测试</span>' : ''}
+            ${p.remark && !p.aiTeammate ? `<small style="color:var(--muted);font-weight:400">备注：${esc(p.remark)}</small>` : ''}
           </div>
           <input class="input wl-remark" data-pid="${esc(p.id)}" value="${esc(drafts[p.id] ?? p.remark ?? '')}" placeholder="说书人备注（如：阿杰 / 第一次玩）" maxlength="16">
         </div>
@@ -524,11 +526,54 @@ function renderWaiting() {
   }
 
   const can = !!ws.canStart;
-  const btn = $('startGameBtn');
-  if(view.readyIds){btn.disabled=true;btn.textContent='纯 AI · 已准备 '+view.readyIds.length+'/'+view.waiting.capacity+'，全员就绪后自动开始';return}
-  btn.disabled = !can;
-  btn.textContent = can ? `开始游戏 · 分配角色（${players.length} 人）`
-    : (players.length < minP ? `还差 ${minP - players.length} 人可开始（需 ${minP}-${maxP} 人）` : `人数超出上限（最多 ${maxP} 人）`);
+  const btn = $('startGameBtn'), confirmBtn = $('dealConfirmBtn');
+  const deal = view.pendingDeal;
+  if(view.readyIds){
+    btn.classList.remove('hidden'); confirmBtn.classList.add('hidden');
+    btn.disabled=true;btn.textContent='纯 AI · 已准备 '+view.readyIds.length+'/'+view.waiting.capacity+'，全员就绪后自动开始';return;
+  }
+  const readyToConfirm = !!deal && !deal.stale;
+  btn.classList.toggle('hidden', readyToConfirm);
+  confirmBtn.classList.toggle('hidden', !readyToConfirm);
+  if (readyToConfirm) {
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = `确认配角方案 · 开始首夜（${deal.rows.length} 人）`;
+  } else {
+    btn.disabled = !can;
+    btn.textContent = can ? `分配角色（${players.length} 人）`
+      : (players.length < minP ? `还差 ${minP - players.length} 人可分配（需 ${minP}-${maxP} 人）` : `人数超出上限（最多 ${maxP} 人）`);
+  }
+}
+const TYPE_LABEL = { townsfolk: '镇民', outsider: '外来者', minion: '爪牙', demon: '恶魔' };
+function showDealModal(preview) {
+  const counts = preview.counts || {}, expected = preview.expected || {};
+  const summary = ['townsfolk', 'outsider', 'minion', 'demon']
+    .map(t => `${TYPE_LABEL[t]} ${counts[t] ?? 0}/${expected[t] ?? 0}`).join(' · ');
+  const rows = (preview.rows || []).map(r =>
+    `<tr><td>${r.seat} 号</td><td>${esc(r.remark || r.name)}</td><td><b style="color:var(--gold)">${esc(r.roleName)}</b></td><td>${TYPE_LABEL[r.type] || r.type}</td><td>${r.alignment === 'evil' ? '邪恶' : '善良'}</td></tr>`).join('');
+  showModal('分配角色 · 请说书人确认', `
+    <p class="hint">硬性配比（严格按剧本人数表）：<b>${summary}</b>；来源：${esc(preview.dealSource || '本地规则')}。</p>
+    <p class="hint">玩家此刻仍看不到自己的角色；只有你点「确认并开始首夜」后才会下发并进入首夜。</p>
+    <div style="max-height:46vh;overflow:auto"><table class="deal-table" style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead><tr><th>座位</th><th>玩家</th><th>角色</th><th>类型</th><th>阵营</th></tr></thead><tbody>${rows}</tbody>
+    </table></div>
+    ${preview.report?.balanced ? '' : ''}
+    <div class="row" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn btn-ghost" id="dealReroll">重新分配</button>
+      <button class="btn btn-accent" id="dealConfirmOk">确认并开始首夜</button>
+    </div>`);
+  $('dealReroll').onclick = () => doDeal().catch(e => toast(e.message));
+  $('dealConfirmOk').onclick = () => doStart().catch(e => toast(e.message));
+}
+async function doDeal() {
+  const j = await api(`/api/games/${state.gameId}/deal`, 'POST', { stKey: state.stKey });
+  applyView(j.view);
+  showDealModal(j.preview);
+}
+async function doStart() {
+  const j = await api(`/api/games/${state.gameId}/start`, 'POST', { stKey: state.stKey });
+  closeModal(); setTab('grim'); applyView(j.view);
+  toast('已确认配角，进入首夜');
 }
 async function postPlayerMeta(playerId, patch) {
   try {
@@ -570,11 +615,11 @@ $('startGameBtn').onclick = async () => {
   const btn = $('startGameBtn');
   if (btn.disabled) return;
   btn.disabled = true;
-  try {
-    const j = await api(`/api/games/${state.gameId}/start`, 'POST', { stKey: state.stKey });
-    setTab('grim'); applyView(j.view); toast('已分配角色，进入首夜');
-  } catch (e) { toast(e.message); renderWaiting(); }
+  try { await doDeal(); }
+  catch (e) { toast(e.message); renderWaiting(); }
+  finally { btn.disabled = false; }
 };
+$('dealConfirmBtn').onclick = () => doStart().catch(e => toast(e.message));
 $('waitBack').onclick = exitRoom;
 $('backLobby').onclick = exitRoom;
 function exitRoom() {

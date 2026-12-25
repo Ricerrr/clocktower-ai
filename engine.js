@@ -19,6 +19,7 @@ function logEngineError(scope, e, extra = {}) {
 
 const games = new Map();
 const scriptCache = new Map();
+const KEEP_GAMES = 60; // 只保留最近 60 个房间，避免历史房间堆积导致启动与存档变慢
 function cachedScript(id) {
   if (!scriptCache.has(id)) {
     try { scriptCache.set(id, getScript(id)); } catch (e) { scriptCache.set(id, null); }
@@ -30,7 +31,7 @@ function loadGames() {
   try {
     const obj = JSON.parse(fs.readFileSync(GAMES_FILE, 'utf8'));
     const list = Object.values(obj || {}).filter(v => v && v.id)
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, KEEP_GAMES);
     for (const v of list) {
       if (!v.script || !v.script.characters) { const sc = cachedScript(v.scriptId); if (sc) v.script = sc; }
       if (!v.script || !v.script.characters) continue; // 剧本已丢失的旧房间丢弃，避免坏数据卡死启动
@@ -341,6 +342,72 @@ function assignRoles(players, script, options = {}) {
   };
 }
 
+// 硬性配比校验：严格按剧本人数表限定镇民/外来者/爪牙/恶魔数量，不允许多配或少配
+function assertDealCounts(script, playerIds, assignment) {
+  const ids = Array.isArray(playerIds) ? playerIds : Object.keys(assignment);
+  const expected = script.setup[String(ids.length)];
+  if (!expected) throw new Error(`剧本「${script.name}」不支持 ${ids.length} 人局`);
+  const counts = { townsfolk: 0, outsider: 0, minion: 0, demon: 0 };
+  const used = new Set();
+  const missing = ids.filter(id => !assignment[id]);
+  if (missing.length) throw new Error(`配角缺少 ${missing.length} 名玩家`);
+  for (const id of ids) {
+    const roleId = assignment[id];
+    const c = script.characters[roleId];
+    if (!c) throw new Error(`未知角色：${roleId}`);
+    if (used.has(roleId)) throw new Error(`角色重复：${c.name}`);
+    used.add(roleId);
+    counts[c.type] = (counts[c.type] || 0) + 1;
+  }
+  const errors = [];
+  for (const t of ['townsfolk', 'outsider', 'minion', 'demon']) {
+    if ((counts[t] || 0) !== (expected[t] || 0))
+      errors.push(`${typeLabel(t)}应为 ${expected[t] || 0} 人，实际 ${counts[t] || 0} 人`);
+  }
+  if (errors.length) throw new Error(`配角不符合剧本硬性配比：${errors.join('、')}`);
+  return { counts, expected };
+}
+function dealSignature(g) {
+  return JSON.stringify(g.players.slice().sort((a, b) => a.seat - b.seat).map(p => [p.id, p.seat]));
+}
+function dealPreview(g, deal) {
+  const a = (deal && deal.assignment) || g.pendingDeal?.assignment || {};
+  const { counts, expected } = assertDealCounts(g.script, g.players.map(p => p.id), a);
+  return {
+    counts, expected,
+    rows: g.players.slice().sort((x, y) => x.seat - y.seat).map(p => {
+      const c = g.script.characters[a[p.id]];
+      return { playerId: p.id, seat: p.seat, name: p.name, remark: p.remark || '', isBot: !!p.isBot,
+        roleId: a[p.id], roleName: c.name, type: c.type, alignment: c.alignment, ability: c.ability };
+    }),
+    report: deal?.report || g.pendingDeal?.report || null,
+    dealSource: deal?.dealSource || g.pendingDeal?.dealSource || '本地规则',
+    sig: deal?.sig || g.pendingDeal?.sig || '',
+    stale: !!((deal?.sig || g.pendingDeal?.sig) && (deal?.sig || g.pendingDeal?.sig) !== dealSignature(g)),
+    at: g.pendingDeal?.at || Date.now()
+  };
+}
+// 第一步：只生成配角方案，不改变房间阶段、不下发角色给玩家，由说书人确认后再开局
+function prepareDeal(g) {
+  if (g.phase !== 'waiting') throw new Error('只有等待中的房间可以分配角色');
+  const n = g.players.length;
+  if (n < g.script.minPlayers || n > g.script.maxPlayers)
+    throw new Error(`需要 ${g.script.minPlayers}-${g.script.maxPlayers} 名玩家才能分配角色（当前 ${n} 人）`);
+  const planned = require('./dealer').take(g);
+  const roster = g.players.slice().sort((a, b) => a.seat - b.seat)
+    .map(p => ({ id: p.id, name: p.name, seat: p.seat, profile: p.profile }));
+  const assign = planned?.deal || assignRoles(roster, g.script,
+    { locked: g.settings?.locked, excluded: g.settings?.excluded, avoid: g.lastRoles || {} });
+  assertDealCounts(g.script, roster.map(p => p.id), assign.assignment);
+  g.pendingDeal = {
+    assignment: assign.assignment, drunkBluff: assign.drunkBluff, report: assign.report,
+    dealInfo: planned?.info || null, dealSource: planned?.source || '本地规则',
+    sig: JSON.stringify(roster.map(p => [p.id, p.seat])), at: Date.now()
+  };
+  saveGames();
+  return dealPreview(g, g.pendingDeal);
+}
+
 function defaultSettings(settings = {}) {
   // 默认：每人轮流发言 2 分钟，最后 2 分钟自由发言；之后自动进入提名；夜间技能选择限时 20 秒
   return { speechSeconds: 120, freeSpeechSeconds: 120, discussionSeconds: 120, skillChoiceSeconds: 20,
@@ -534,7 +601,8 @@ function addBot(g, opts = {}) {
   const id = newPlayerId(g);
   const tk = newPlayerToken();
   const p = {
-    id, name: nm, remark: '测试机器人', seat, isBot: true, pinHash: null,
+    id, name: nm, remark: opts.aiTeammate ? 'AI 测试队友' : '测试机器人', seat, isBot: true,
+    aiTeammate: !!opts.aiTeammate, pinHash: null,
     profile: { level: 'veteran', strengths: [], prefersEvil: false },
     roleId: null, displayedRoleId: null, alive: true, poisoned: false, drunk: false, protected: false,
     ghostVote: true, abilityUsed: false, masterId: null, demonRedeemed: false, statuses: [], derived: null
@@ -579,6 +647,10 @@ function startGame(g) {
   const n = g.players.length;
   if (n < g.script.minPlayers || n > g.script.maxPlayers)
     throw new Error(`需要 ${g.script.minPlayers}-${g.script.maxPlayers} 名玩家才能开始（当前 ${n} 人）`);
+  if (g.pendingDeal && g.pendingDeal.sig && g.pendingDeal.sig !== dealSignature(g)) {
+    g.pendingDeal = null;
+    throw new Error('座位或玩家已变化，请重新分配角色后再开始');
+  }
   // 按当前座位顺序归一化为 1..n，保留玩家、令牌与备注
   g.players.slice().sort((a, b) => a.seat - b.seat).forEach((p, i) => { p.seat = i + 1; p.remark = p.remark || ''; });
   g.waiting = null;
@@ -999,13 +1071,18 @@ function resetRoundRuntime(g, label) {
   g.settings.stCanViewEvilChat = false;
   if (label) g.log.push({ at: Date.now(), text: label });
 }
-function dealRound(g, { firstRound = false } = {}) {
+function dealRound(g, { firstRound = false, deal = null } = {}) {
   const script = g.script;
   const roster = g.players.slice().sort((a, b) => a.seat - b.seat).map(p => ({ id: p.id, name: p.name, seat: p.seat, profile: p.profile }));
-  const planned=require('./dealer').take(g);
-  g.dealInfo=planned?.info||null;
-  g.dealSource=planned?.source||'本地规则';
-  const assign = planned?.deal || assignRoles(roster, script, { locked: g.settings?.locked, excluded: g.settings?.excluded, avoid: g.lastRoles || {} });
+  const pending = deal || (g.pendingDeal ? {
+    deal: { assignment: g.pendingDeal.assignment, drunkBluff: g.pendingDeal.drunkBluff, report: g.pendingDeal.report },
+    info: g.pendingDeal.dealInfo, source: g.pendingDeal.dealSource
+  } : require('./dealer').take(g));
+  g.dealInfo = pending?.info || null;
+  g.dealSource = pending?.source || '本地规则';
+  const assign = pending?.deal || assignRoles(roster, script, { locked: g.settings?.locked, excluded: g.settings?.excluded, avoid: g.lastRoles || {} });
+  assertDealCounts(script, roster.map(p => p.id), assign.assignment);
+  g.pendingDeal = null;
   g.assignmentReport = assign.report;
   g.lastRoles = {};
   for (const p of g.players) {
@@ -1898,6 +1975,115 @@ function checkWin(g) {
   return null;
 }
 
+// ---------------- 权限网关：邪恶互认可知信息 / 身份分类 / 本地规则命中 / AI 局面上下文 ----------------
+function evilKnowledge(g, playerId) {
+  const p = g.players.find(x => x.id === playerId);
+  if (!p || charOf(g, p).alignment !== 'evil') return null;
+  const evil = g.players.filter(x => charOf(g, x).alignment === 'evil');
+  const demon = evil.find(x => charOf(g, x).type === 'demon') || null;
+  const minions = evil.filter(x => charOf(g, x).type === 'minion');
+  const fmt = x => ({ id: x.id, seat: x.seat, name: x.name, roleId: x.roleId, roleName: charOf(g, x).name, type: charOf(g, x).type });
+  return {
+    canKnowEvil: true,
+    demon: demon ? fmt(demon) : null,
+    minions: minions.map(fmt),
+    members: evil.map(fmt)
+  };
+}
+// 身份类问题分类：邪恶玩家仅可获知「恶魔/爪牙/邪恶队友」这类开局互认信息；善良玩家一律本地拦截，绝不进 AI
+function answerIdentityQuestion(g, playerId, question) {
+  const t = String(question || '').replace(/\s+/g, '');
+  const refuse = '【说书人】这是本局隐藏信息，我不能透露或确认任何玩家的身份、阵营或夜间行动，你无权询问。你可以询问规则、角色能力，或查看「本场公开记录」。';
+  if (!t) return { handled: false };
+  const asksGood = /(好人|善良|镇民|外来者|村民|谁杀了|谁刀了)/.test(t);
+  const asksEvil = /(恶魔|爪牙|邪恶|坏人|队友|同伙)/.test(t);
+  const seatAsk = /(\d{1,2})号/.test(t) && /(是不是|是否为|是什么(身份|角色|阵营)|身份是什么|阵营是什么|真实身份)/.test(t);
+  const broadAsk = /(谁是恶魔|恶魔是谁|谁是爪牙|爪牙是谁|谁是邪恶|谁是坏人|邪恶阵营(有谁|是谁|成员)|队友是谁|同伙是谁|谁是|哪位是|哪个是|哪些是|有没有)/.test(t);
+  if (!asksGood && !asksEvil) return { handled: false };
+  if (!seatAsk && !broadAsk) return { handled: false };
+  // 问的是「XX 的技能/能力/规则」而不是身份
+  if (/(技能|能力|作用|效果|怎么(玩|用|打|触发|结算)|规则)/.test(t) && !seatAsk && !/(谁是恶魔|恶魔是谁|谁是爪牙|爪牙是谁|队友是谁)/.test(t)) return { handled: false };
+  const ek = evilKnowledge(g, playerId);
+  // 具体座位的是非查询一律本地拒绝，避免被用于逐座核验身份
+  if (!ek || asksGood || seatAsk) return { handled: true, allowed: false, answer: refuse, route: 'identity' };
+  const fmt = x => `${x.seat} 号 ${x.name}（${x.roleName}）`;
+  // 邪恶阵营：仅回答首夜互认可知的「恶魔/爪牙/邪恶队友是谁」
+  if (/(谁是恶魔|恶魔是谁|谁是爪牙|爪牙是谁|谁是邪恶|谁是坏人|邪恶阵营|队友|同伙|谁是|哪些是|有没有)/.test(t)) {
+    const parts = [];
+    if (ek.demon) parts.push(`恶魔是 ${fmt(ek.demon)}`);
+    if (ek.minions.length) parts.push(`爪牙是 ${ek.minions.map(fmt).join('、')}`);
+    else parts.push('本局没有爪牙');
+    return { handled: true, allowed: true, answer: `【说书人·邪恶互认】${parts.join('；')}。`, route: 'evil_knowledge' };
+  }
+  return { handled: true, allowed: false, answer: refuse, route: 'identity' };
+}
+// 本地确定性规则/角色能力回答：命中返回文本，未命中返回 null（再决定是否走人工或 AI）
+function tryLocalRuleAnswer(g, playerId, question) {
+  const q = String(question || '').trim();
+  if (!q) return null;
+  if (/(我.*(中毒|醉酒)|是否(中毒|醉酒)|有没有(中毒|醉酒)|被下毒|被毒)/.test(q))
+    return '【说书人】按官方规则，说书人不会告知玩家自己是否中毒或醉酒，也不会确认你的能力是否生效。请按你获得的信息继续行动。';
+  if (/(建议|怎么玩|策略|该不该|怎么打)/.test(q)) {
+    const p = g.players.find(x => x.id === playerId);
+    return p?.profile?.level === 'newbie'
+      ? '【说书人·新人帮助】可以先把你拿到的信息如实分享给信任的人，多听少下结论；血染钟楼里死亡不代表出局，死者仍可讨论并投出最后一次幽灵票。信息冲突时，可能是醉酒、中毒或有人在撒谎。具体身份我不能透露。'
+      : '【说书人】我只解答规则与能力裁定，不提供策略建议（按官方规则，策略建议仅限新人玩家）。';
+  }
+  if (/(公开能力|公开触发|猎手|造谣者|月之子|杂耍艺人|呆瓜|贞洁者)/.test(q)) {
+    const pa = RULES_KB.publicAbilities || {};
+    const lines = Object.entries(pa).filter(([, v]) => v && typeof v === 'object' && v.role)
+      .map(([, v]) => `· ${v.role}（${v.script}·${v.type}｜${v.trigger}）：${v.action}`);
+    return `【说书人·公开触发能力大全】\n${lines.join('\n')}\n注：玩家可伪装成公开能力角色，说书人须配合表演，因此「无事发生」不能自证身份。`;
+  }
+  if (/(中毒|醉酒|错误信息|假信息|一致性)/.test(q))
+    return `【说书人·中毒/醉酒机制】中毒与醉酒效果一致，仅成因不同：玩家不会自知。\n${(RULES_KB.poisoningAndDrunkenness?.fourLayers || []).join('\n')}\n一致性：同一玩家的能力假信息整局保持自洽（见假信息账本）。`;
+  if (/(配角|配牌|平衡|信息位|高神|座次)/.test(q))
+    return `【说书人·配牌规律】\n${(RULES_KB.setupPrinciples || []).slice(0, 5).map((x, i) => `${i + 1}. ${x}`).join('\n')}`;
+  // 阵营/类型泛称的技能问题（如「恶魔的技能是什么」「外来者有哪些能力」）：本地直接给本剧本该类型角色表，不含谁在扮演
+  if (/(恶魔|爪牙|外来者|镇民|村民)的?(技能|能力|是什么|有哪些|能做什么)/.test(q) && !/(谁是|是谁|哪(个|位|些)是|是不是|是否为)/.test(q)) {
+    const typeMap = { 恶魔: 'demon', 爪牙: 'minion', 外来者: 'outsider', 镇民: 'townsfolk', 村民: 'townsfolk' };
+    const label = Object.keys(typeMap).find(k => q.includes(k));
+    if (label) {
+      const roles = Object.values(g.script.characters).filter(c => c.type === typeMap[label]);
+      if (roles.length) return `【说书人·${label}角色能力】\n${roles.map(c => `· ${c.name}：${c.ability}`).join('\n')}`;
+    }
+  }
+  // 角色能力精确命中（含「小恶魔的技能是什么」「酒鬼的能力」等基础问题）
+  let hit = ROLE_KB.roles.find(r => q === r.name || q.toLowerCase() === r.en?.toLowerCase());
+  if (!hit) hit = ROLE_KB.roles.find(r => q.includes(r.name) || q.toLowerCase().includes(r.en?.toLowerCase()));
+  if (hit) {
+    let ans = `【说书人·角色知识】${hit.name}（${hit.en}，${typeLabel(hit.type)}，${hit.alignment === 'good' ? '善良' : '邪恶'}，${hit.script}）\n能力：${hit.ability}\n功能定位：${(hit.functions || []).join(' / ')}\n对说书人的提示：${hit.notes}`;
+    if (hit.misinfoFormat && hit.misinfoFormat !== '无' && hit.misinfoFormat !== '不适用') ans += `\n醉酒/中毒错误信息格式：${hit.misinfoFormat}`;
+    return ans;
+  }
+  if (/(投票|提名|处决|过半|平票|幽灵票)/.test(q)) return '【说书人·规则】每个白天每人可提名一次、被提名一次。得票达到存活人数一半（向上取整）且唯一最高的玩家被处决，平票则无人处决。死亡玩家仍可发言并保留一次幽灵票，角色不公开。';
+  if (/(夜晚|顺序|首夜|平安夜|黎明)/.test(q)) return `【说书人·规则】本剧本夜晚顺序：${(g.phase === 'night' ? g.night.steps : g.script.nightOrder.other).map(s => s.label).join(' → ')}。首夜无死亡。`;
+  if (/(胜利|赢|输)/.test(q)) return `【说书人·规则】善良：${g.script.rules.goodWin}。邪恶：${g.script.rules.evilWin}。同时满足时善良获胜。`;
+  const kb = searchKnowledge(q);
+  if (kb.length) return `【说书人·知识检索】\n${kb.slice(0, 3).map(x => x.kind === 'role' ? `· ${x.data.name}：${x.data.ability}（${x.data.notes}）` : `· ${x.data}`).join('\n')}`;
+  return null;
+}
+// 预生成本局上下文：完全从本地引擎状态组装，按提问者权限裁剪后再交给 AI（绝不裸传魔典给善良玩家）
+function getAiGameContext(g, playerId, isST) {
+  const snap = getAiSnapshot(g, playerId, !!isST);
+  const sit = {
+    day: g.day, phase: g.phase, round: g.roundNo || 1,
+    aliveSeats: g.players.filter(p => p.alive).sort((a, b) => a.seat - b.seat).map(p => p.seat),
+    deadSeats: g.players.filter(p => !p.alive).sort((a, b) => a.seat - b.seat).map(p => p.seat),
+    mode: g.dayState?.mode || '',
+    onBlock: g.dayState?.onBlock ? { seat: g.players.find(p => p.id === g.dayState.onBlock.nomineeId)?.seat, votes: g.dayState.onBlock.votes } : null,
+    publicTimeline: gameTimeline(g).groups.slice(-3).map(gr => ({ title: gr.title, items: gr.items.slice(-4).map(x => x.line) }))
+  };
+  const roles = Object.values(g.script.characters).map(c => ({ id: c.id, name: c.name, type: c.type, alignment: c.alignment, ability: c.ability }));
+  const ctx = { snapshot: snap, situation: sit, scriptRoles: roles };
+  if (isST) ctx.grimoire = snap.grimoire; // 说书人本来就有权看到完整座位→角色
+  else {
+    const ek = evilKnowledge(g, playerId);
+    if (ek) ctx.evilKnowledge = ek; // 邪恶玩家仅获得其首夜互认可知的恶魔/爪牙
+  }
+  return ctx;
+}
+
 // ---------------- 私聊说书人：保密问答网关 ----------------
 function askStoryteller(g, playerId, question, dryRun = false) {
   const q = (question || '').trim();
@@ -2107,12 +2293,13 @@ function storyView(g) {
         minPlayers: g.script.minPlayers, maxPlayers: g.script.maxPlayers,
         canStart: n >= g.script.minPlayers && n <= g.script.maxPlayers },
       grimoire: players.map(p => ({
-        id: p.id, name: p.name, remark: p.remark || '', seat: p.seat, isBot: !!p.isBot, profile: p.profile,
+        id: p.id, name: p.name, remark: p.remark || '', seat: p.seat, isBot: !!p.isBot, aiTeammate: !!p.aiTeammate, profile: p.profile,
         roleId: null, roleName: '', alignment: '', type: '', displayedRoleId: null, displayedRoleName: '',
         alive: true, poisoned: false, drunk: false, protected: false, abilityUsed: false,
         ghostVote: true, masterId: null, statuses: [], statusCheck: null, derived: null
       })),
       playerTokens: g.playerTokens || {}, approvals: [], approvedLog: [], assignmentReport: null,
+      pendingDeal: g.pendingDeal ? dealPreview(g, g.pendingDeal) : null,
       evilChatOpen: false, evilChatVisible: null, publicMessages: g.messages.public,
       record: { entries: [], total: 0 }, night: { stepIndex: 0, steps: [], awaiting: null, events: [] },
       dayState: g.dayState, privateThreads: [], storytellerCards: [], misinfoCount: 0, skillEvents: [],
@@ -2454,6 +2641,7 @@ function stateSig(g) {
 module.exports = {
   roomList:()=>Array.from(games.values(),g=>({id:g.id,name:g.roomName,script:g.script.name,auto:!!g.director,phase:g.winner?'ended':g.phase,joined:g.players.length,capacity:g.director?.seats||g.waiting?.capacity||g.players.length,created:g.createdAt})).sort((a,b)=>b.created-a.created),
   automatedGames:()=>Array.from(games.values()).filter(g=>g.director&&!g.winner),
+  aiTeammateGames:()=>Array.from(games.values()).filter(g=>g.aiTeammates&&!g.director&&!g.winner),
   listScripts, getScript, saveScript, validateScript, defaultSettings,
   assignRoles, createGame, createRoom, joinRoom, addBot, hashPin, updatePlayerMeta, removeWaitingPlayer, startGame,
   getGame, getPlayerView, getStorytellerView, beginNight, tickGame,
@@ -2466,6 +2654,7 @@ module.exports = {
   // 本轮新增：实时状态栏 / 本场记录 / 预计算派生字段 / 本地技能结算 / AI 快照 / 同房间继续
   STATUS_LABEL, addStatus, removeStatus, statusCheck, statusListOf, syncStatusFlags,
   record, getRecord, recomputeDerived, LOCAL_SKILLS, localSkillOf, answerSkillQuery, deliverSkillInfo,
-  answerRecordQuery, getAiSnapshot, continueGame, deliverPlayerAnswer, stateSig,
+  answerRecordQuery, getAiSnapshot, getAiGameContext, continueGame, deliverPlayerAnswer, stateSig,
+  assertDealCounts, dealSignature, dealPreview, prepareDeal, evilKnowledge, answerIdentityQuestion, tryLocalRuleAnswer,
   closeRoom, gameTimeline, flushGamesSync, persistNow: flushGamesSync
 };
