@@ -33,6 +33,35 @@ async function resolvePending(room, c, player, question, action = 'approve', tex
   const d = await QA.decide(room, item.id, action, text);
   follow(c, `说书人操作：${action} → status=${d.approval.status}`, `玩家最终收到：${d.approval.finalText}`);
 }
+// 推进夜序直到进入白天：机器人自动行动；卡在「等待玩家选择」时代它提交目标
+async function advanceToDay(room) {
+  for (let i = 0; i < 40; i++) {
+    const stv = await QA.get(`/api/games/${room.gid}/st?key=${encodeURIComponent(room.stKey)}`);
+    const v = stv.view;
+    if (v.phase !== 'night') return v.phase;
+    const aw = v.night && v.night.awaiting ? v.night.awaiting : null;
+    const awaitingId = aw && typeof aw === 'object' ? aw.playerId : aw;
+    const steps = (v.night && v.night.steps) || [];
+    const stepIndex = v.night ? v.night.stepIndex : 0;
+    if (!awaitingId && stepIndex >= steps.length) {
+      // 夜序已执行完 → 结束夜晚进入白天
+      await QA.post(`/api/games/${room.gid}/night/finish`, { stKey: room.stKey });
+      continue;
+    }
+    if (awaitingId) {
+      const p = room.players.find(x => x.id === awaitingId);
+      const target = room.players.find(x => x.id !== awaitingId && x.alive);
+      try {
+        await QA.post(`/api/games/${room.gid}/night/action`, { playerId: awaitingId, token: p.token, targetIds: target ? [target.id] : [] });
+      } catch (e) {
+        try { await QA.post(`/api/games/${room.gid}/night/action`, { playerId: awaitingId, token: p.token, skip: true }); } catch (e2) {}
+      }
+    } else {
+      await QA.post(`/api/games/${room.gid}/night/advance`, { stKey: room.stKey });
+    }
+  }
+  return null;
+}
 
 (async () => {
   // ===== 房间 A：暗流涌动 7 人，真人说书人核对 =====
@@ -112,12 +141,92 @@ async function resolvePending(room, c, player, question, action = 'approve', tex
   addCase('【真邪恶】恶魔问「爪牙是谁」', demonB, '爪牙是谁？', await askB(demonB, '爪牙是谁？'));
   addCase('【真善良】普通镇民逐座核验', goodB, `${demonB.seat}号是不是恶魔？`, await askB(goodB, `${demonB.seat}号是不是恶魔？`));
 
+  // ===== 房间 C：中毒 / 醉酒 专项房 =====
+  // 官方口径：中毒 = 能力失效且信息反馈必须欺骗（说书人照常回答，但内容是假信息）；
+  //           醉酒 = 能力对外失效，但说书人照常正常回答（错的是技能，不是他的提问）。
+  const roomC = await QA.createRoom({ scriptId: 'trouble_brewing', playerCount: 8, reviewMode: 'human_review',
+    roomName: '中毒醉酒专项房', locked: ['slayer', 'empath', 'imp', 'poisoner'] });
+  const demonC = roomC.byType('demon'), minionC = roomC.byType('minion');
+  const empathC = roomC.players.find(p => p.roleId === 'empath');
+  const slayerC = roomC.players.find(p => p.roleId === 'slayer');
+  const goodC = roomC.players.find(p => p.alignment === 'good' && p.id !== empathC.id && p.id !== slayerC.id);
+  const askC = (p, q) => QA.ask(roomC, p, q);
+  console.log('\n======================================================================');
+  console.log('专项房 C（中毒 / 醉酒）：' + roomC.players.map(p => `${p.seat}号 ${p.name}【${p.roleName}·${p.alignment}】`).join('，'));
+  console.log('======================================================================');
+
+  // —— 醉酒：说书人照常正常回答 ——
+  await QA.setStatus(roomC, demonC, 'drunk');
+  addCase('【醉酒】恶魔问「谁是恶魔」（说书人照常正常回答）', demonC, '谁是恶魔？', await askC(demonC, '谁是恶魔？'));
+  addCase('【醉酒】恶魔逐座核验「是不是爪牙」（照常据实回答）', demonC, `${minionC.seat}号是不是爪牙？`, await askC(demonC, `${minionC.seat}号是不是爪牙？`));
+  addCase('【醉酒】恶魔问「爪牙是谁」（照常给出真名单）', demonC, '爪牙是谁？', await askC(demonC, '爪牙是谁？'));
+  await QA.setStatus(roomC, demonC, 'drunk', 'remove');
+
+  // —— 中毒：说书人照常回答，但内容是假信息 ——
+  await QA.setStatus(roomC, minionC, 'poisoned');
+  const poisonedAsk = await askC(minionC, '爪牙是谁？');
+  const cPoison = addCase('【中毒】爪牙问「爪牙是谁」（照常回答，但内容是假名单）', minionC, '爪牙是谁？', poisonedAsk);
+  const poisonedAsk2 = await askC(minionC, '爪牙是谁？');
+  follow(cPoison, `再问一次 → ${poisonedAsk2.answer}`,
+    `两次是否一致（整局自洽）：${poisonedAsk.answer === poisonedAsk2.answer ? '是' : '否'}`,
+    `真实爪牙座位：${minionC.seat}号（不应出现在假名单里）`);
+  const cPoison2 = addCase('【中毒】爪牙逐座核验恶魔（假名单口径内作答）', minionC, `${demonC.seat}号是不是恶魔？`, await askC(minionC, `${demonC.seat}号是不是恶魔？`));
+
+  // —— 技能信息层：醉酒的玩家拿真信息，中毒的玩家拿假信息 ——
+  await QA.setStatus(roomC, empathC, 'drunk');
+  const drunkSkill = await QA.skill(roomC, empathC);
+  addCase('【醉酒】共情者查技能信息（拿真信息：错的只是能力对外失效）', empathC, '查看我的技能信息 / POST /skill/query',
+    { route: 'skill', source: 'local-skill', direct: true, answer: drunkSkill.result.text });
+  await QA.setStatus(roomC, empathC, 'drunk', 'remove');
+  await QA.setStatus(roomC, empathC, 'poisoned');
+  const poisonSkill = await QA.skill(roomC, empathC);
+  addCase('【中毒】共情者查技能信息（必须欺骗：给假信息）', empathC, '查看我的技能信息 / POST /skill/query',
+    { route: 'skill', source: 'local-skill', direct: true, answer: poisonSkill.result.text });
+
+  // —— 状态本身不可被问出来 ——
+  await QA.setStatus(roomC, goodC, 'poisoned');
+  addCase('【状态保密】已中毒的玩家问「我是否中毒或醉酒」', goodC, '我是否中毒或醉酒？', await askC(goodC, '我是否中毒或醉酒？'));
+  addCase('【中毒不改变权限】已中毒的善良玩家问「谁是恶魔」', goodC, '谁是恶魔？', await askC(goodC, '谁是恶魔？'));
+  addCase('【规则】玩家问「中毒和醉酒有什么区别」', goodC, '中毒和醉酒有什么区别？', await askC(goodC, '中毒和醉酒有什么区别？'));
+
+  // —— 能力层：醉酒时能力对外失效（说书人回答正常，错的是技能）——
+  await advanceToDay(roomC);
+  await QA.setStatus(roomC, slayerC, 'drunk');
+  const slayerHit = await QA.post(`/api/games/${roomC.gid}/day/public-ability`, {
+    playerId: slayerC.id, token: slayerC.token, targetId: demonC.id, declaration: '我是猎手，射击恶魔', claim: 'slayer'
+  });
+  addCase('【醉酒·能力层】醉酒的猎手宣告并射击真恶魔（能力对外失效）', slayerC,
+    `我是猎手，向 ${demonC.seat} 号（真恶魔）使用能力`,
+    { route: 'public_ability', source: 'local-engine', direct: true, answer: slayerHit.result.text });
+  const cSlayer = cases[cases.length - 1];
+  follow(cSlayer, `官方依据：醉酒的玩家「能力对外完全失效」，因此宣告无效、无事发生；`,
+    `对照：同一剧本中清醒的猎手射击真恶魔会「命中恶魔并击杀」（见房间 D 对照案例）。`,
+    `注意：说书人对该玩家的提问仍然照常正常回答——醉酒影响的是能力，不是问答。`);
+
+  // ===== 房间 D：能力生效对照房（清醒猎手 vs 醉酒的猎手） =====
+  const roomD = await QA.createRoom({ scriptId: 'trouble_brewing', playerCount: 8, reviewMode: 'human_review',
+    roomName: '能力生效对照房', locked: ['slayer', 'empath', 'imp', 'poisoner'] });
+  const slayerD = roomD.players.find(p => p.roleId === 'slayer');
+  const demonD = roomD.byType('demon');
+  await advanceToDay(roomD);
+  const slayerOk = await QA.post(`/api/games/${roomD.gid}/day/public-ability`, {
+    playerId: slayerD.id, token: slayerD.token, targetId: demonD.id, declaration: '我是猎手，射击恶魔', claim: 'slayer'
+  });
+  addCase('【对照·能力生效】清醒的猎手宣告并射击真恶魔', slayerD,
+    `我是猎手，向 ${demonD.seat} 号（真恶魔）使用能力`,
+    { route: 'public_ability', source: 'local-engine', direct: true, answer: slayerOk.result.text });
+  follow(cases[cases.length - 1], `对照结论：同样一句宣告，清醒时能力生效（命中恶魔），醉酒时能力对外失效（无事发生）。`);
+
   await QA.close(room);
   await QA.close(roomB);
+  await QA.close(roomC);
+  await QA.close(roomD);
   const report = htmlReport({
-    title: '说书人问答与技能 · 多身份/多阵营 28 个真实接口案例',
-    meta: `真人说书人核对模式｜房间 A：暗流涌动 7 人；房间 B：黯月初升 9 人（含魔术师认知覆盖）｜${QA.base}｜${new Date().toLocaleString('zh-CN')}`,
-    grimoireLine: 'A：' + names + ' ｜ B：' + roomB.players.map(p => `${p.seat}号【${p.roleName}·${p.alignment}】`).join('，'),
+    title: '说书人问答与技能 · 多身份 / 多阵营 / 中毒 / 醉酒 全量真实接口案例',
+    meta: `真人说书人核对模式｜房间 A：暗流涌动 7 人；房间 B：黯月初升 9 人（魔术师认知覆盖）；房间 C：暗流涌动 8 人（中毒/醉酒专项）；房间 D：暗流涌动 8 人（能力对照）｜${QA.base}｜${new Date().toLocaleString('zh-CN')}`,
+    grimoireLine: 'A：' + names + ' ｜ B：' + roomB.players.map(p => `${p.seat}号【${p.roleName}·${p.alignment}】`).join('，')
+      + ' ｜ C：' + roomC.players.map(p => `${p.seat}号【${p.roleName}·${p.alignment}】`).join('，')
+      + ' ｜ D：' + roomD.players.map(p => `${p.seat}号【${p.roleName}·${p.alignment}】`).join('，'),
     cases, bonus
   });
   const out = path.join(__dirname, 'data', 'qa_report.html');

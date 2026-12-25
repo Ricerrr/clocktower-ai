@@ -590,6 +590,23 @@ app.post('/api/games/:id/st/reply', wrap((req, res) => {
   ok(res, { result: r, view: E.getStorytellerView(g) });
 }));
 
+// 说书人手动施加 / 解除玩家状态（中毒 / 醉酒 / 守护）——说书人裁定工具
+// 官方口径：中毒 = 能力失效且信息反馈必须欺骗；醉酒 = 能力对外失效、说书人照常回答（玩家不自知）
+app.post('/api/games/:id/st/status', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  requireST(g, req.body.stKey);
+  const playerId = String(req.body.playerId || '');
+  const p = g.players.find(x => x.id === playerId);
+  if (!p) throw new Error('玩家不存在');
+  const type = String(req.body.type || '');
+  if (!['poisoned', 'drunk', 'protected', 'mad'].includes(type)) throw new Error('不支持的状态类型');
+  const action = req.body.action === 'remove' ? 'remove' : 'add';
+  if (action === 'remove') E.removeStatus(g, p, type);
+  else E.addStatus(g, p, type, { source: 'storyteller', day: g.day, phase: g.phase });
+  E.persist(g);
+  ok(res, { playerId: p.id, type, action, statuses: E.statusListOf(p) });
+}));
+
 app.post('/api/games/:id/st/evil-visibility', wrap((req, res) => {
   const g = requireGame(req.params.id);
   requireST(g, req.body.stKey);

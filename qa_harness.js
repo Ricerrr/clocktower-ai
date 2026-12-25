@@ -49,6 +49,10 @@ class QAClient {
   stAsk(room, question) {
     return this.post(`/api/games/${room.gid}/ai/ask`, { stKey: room.stKey, question });
   }
+  // 说书人裁定工具：施加 / 解除玩家状态（中毒 / 醉酒 / 守护）
+  setStatus(room, player, type, action = 'add') {
+    return this.post(`/api/games/${room.gid}/st/status`, { stKey: room.stKey, playerId: player.id, type, action });
+  }
   close(room) {
     return this.post(`/api/games/${room.gid}/close`, { stKey: room.stKey });
   }

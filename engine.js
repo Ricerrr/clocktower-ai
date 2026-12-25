@@ -739,7 +739,18 @@ function statusCheck(g, p) {
   if (p.poisoned) types.add('poisoned');
   if (p.drunk) types.add('drunk');
   const reasons = [...types].map(t => STATUS_LABEL[t] || t);
-  return { incapacitated: reasons.length > 0, reasons, checkedAt: Date.now(), day: g.day, phase: g.phase };
+  const poisoned = types.has('poisoned');
+  const drunk = types.has('drunk');
+  return {
+    // 能力对外失效：中毒与醉酒都会让玩家的能力对其他玩家/流程无效（官方四层之四）
+    incapacitated: reasons.length > 0,
+    poisoned, drunk,
+    // 信息反馈是否必须欺骗：只有「中毒」要求说书人必须给假信息；
+    // 「醉酒」按官方「Drunk player is treated as the character they are drunk as」，
+    // 说书人照常与该玩家互动并正常回答信息，错的是他的能力。
+    mustDeceive: poisoned,
+    reasons, checkedAt: Date.now(), day: g.day, phase: g.phase
+  };
 }
 function statusListOf(p) {
   const list = (p.statuses || []).map(s => ({ type: s.type, label: s.label || STATUS_LABEL[s.type] || s.type, source: s.source || '', day: s.day ?? null, permanent: !!s.permanent }));
@@ -877,9 +888,11 @@ function answerSkillQuery(g, playerId) {
   if (!p.alive) return { supported: false, reason: 'dead', skill: skill ? { id: skill.id, label: skill.label } : null, text: '你已死亡，立即失去能力，无法再获得技能信息。' };
   if (!skill) return { supported: false, reason: 'no_skill', skill: null, text: `你的角色【${shown.name}】没有可本地即时结算的信息技能；需要时请使用「申请使用能力」交由说书人裁定。` };
   const check = statusCheck(g, p); // ← 信息交付前重新判定状态
-  const effective = !check.incapacitated;
+  // 中毒：信息反馈必须欺骗（给假信息）；醉酒：按官方「当作所装角色对待」，信息照常给真，
+  // 失效的只是他的能力对外无效（abilitySuppressed）。
+  const effective = !check.mustDeceive;
   const roleId = shown.id;
-  const base = { supported: true, skill: { id: skill.id, label: skill.label }, effective, statusCheck: check };
+  const base = { supported: true, skill: { id: skill.id, label: skill.label }, effective, abilitySuppressed: check.incapacitated, statusCheck: check };
   if (roleId === 'empath') {
     const nb = seatNeighbors(g, p);
     const truth = nb.filter(x => registersAsEvil(g, x)).length;
@@ -900,7 +913,7 @@ function answerSkillQuery(g, playerId) {
     let lines = sorted.map(x => `${x.seat}号 ${x.name}：${charOf(g, x).name}${x.alive ? '' : '（死亡）'}`);
     let truth = lines.join('\n');
     if (!effective) {
-      // 中毒/醉酒的间谍得到一份含错误的魔典（同一局内保持一致）
+      // 中毒的间谍得到一份含错误的魔典（同一局内保持一致）
       const goods = sorted.filter(x => charOf(g, x).alignment === 'good' && x.id !== p.id);
       const pool = goods.length ? goods : sorted;
       const tgtSeat = Number(misinfo(g, p, 'spy:fakeSeat', pool.map(x => x.seat)));
@@ -1297,9 +1310,11 @@ function executeNightStep(g) {
   }
   if (s === 'minion_group') {
     // 按本产品需求：所有人数局邪恶阵营开局即互认并开放群聊；视角与问答网关共用 evilKnowledge（含魔术师认知覆盖）
-    for (const m of g.players.filter(p => charOf(g, p).alignment === 'evil')) {
+    // 接收方 = 真邪恶玩家 + 醉酒的玩家（官方：醉酒的玩家被当作所装角色对待，同样该收到互认信息）
+    for (const m of g.players.filter(p => evilPerspective(g, p))) {
       const ek = evilKnowledge(g, m.id);
-      if (!ek || !ek.reliable) continue;
+      if (!ek) continue;
+      // 中毒者照常收到（内容为假名单，说书人必须欺骗）；醉酒者照常收到真名单
       const text = ek.askerType === 'demon'
         ? `【邪恶阵营】你的爪牙：${ek.minions.map(x => `${x.name}(${x.seat}号)`).join('、') || '无'}`
         : `【邪恶阵营】你的恶魔是：${ek.demon ? `${ek.demon.name}(${ek.demon.seat}号)` : '未知'}\n你的邪恶队友：${ek.minions.filter(x => x.id !== m.id).map(x => `${x.name}(${x.seat}号)`).join('、') || '无'}`;
@@ -1336,7 +1351,7 @@ function executeNightStep(g) {
       });
       const lie = `【首夜·洗衣妇】${first.name}(${first.seat}号) 与 ${second.name}(${second.seat}号) 中，有一位是【${lieRole}】。`;
       const st = statusCheck(g, actor); // 交付瞬间状态判定
-      const msg = st.incapacitated ? lie : truth;
+      const msg = st.mustDeceive ? lie : truth;
       pushPrivate(g, actor.id, msg, 'night');
       recordBy(g, actor, 'info', { tag: 'washerwoman', text: msg, secret: true });
     }
@@ -1355,7 +1370,7 @@ function executeNightStep(g) {
     if (!outs[0]) msg = '【首夜·图书管理员】本局没有外来者。';
     else {
       const text = `【首夜·图书管理员】${first.name}(${first.seat}号) 与 ${second.name}(${second.seat}号) 中，有一位是外来者【${charOf(g, outs[0]).name}】。`;
-      msg = st.incapacitated ? '【首夜·图书管理员】本局没有外来者。' : text;
+      msg = st.mustDeceive ? '【首夜·图书管理员】本局没有外来者。' : text;
     }
     pushPrivate(g, actor.id, msg, 'night');
     recordBy(g, actor, 'info', { tag: 'librarian', text: msg, secret: true });
@@ -1372,7 +1387,7 @@ function executeNightStep(g) {
     if (mins[0] && others[0]) {
       const text = `【首夜·调查员】${first.name}(${first.seat}号) 与 ${second.name}(${second.seat}号) 中，有一位是爪牙【${charOf(g, mins[0]).name}】。`;
       const st = statusCheck(g, actor);
-      const msg = st.incapacitated ? '【首夜·调查员】本局没有爪牙。' : text;
+      const msg = st.mustDeceive ? '【首夜·调查员】本局没有爪牙。' : text;
       pushPrivate(g, actor.id, msg, 'night');
       recordBy(g, actor, 'info', { tag: 'investigator', text: msg, secret: true });
     }
@@ -1384,7 +1399,7 @@ function executeNightStep(g) {
     for (let i = 0; i < order.length; i++) if (registersAsEvil(g, order[i]) && registersAsEvil(g, order[(i + 1) % order.length])) pairs++;
     const fakePairs = misinfo(g, actor, 'chef', [0,1,2,3].filter(x => x !== pairs));
     const st = statusCheck(g, actor);
-    const msg = `【首夜·厨师】相邻而坐的邪恶玩家共有 ${st.incapacitated ? fakePairs : pairs} 对。`;
+    const msg = `【首夜·厨师】相邻而坐的邪恶玩家共有 ${st.mustDeceive ? fakePairs : pairs} 对。`;
     pushPrivate(g, actor.id, msg, 'night');
     recordBy(g, actor, 'info', { tag: 'chef', text: msg, secret: true });
     g.night.stepIndex++; return { label: step.label, done: true };
@@ -1394,7 +1409,7 @@ function executeNightStep(g) {
     const count = nb.filter(p => registersAsEvil(g, p)).length;
     const fakeCount = misinfo(g, actor, 'empath:' + g.day, [0,1,2].filter(x => x !== count));
     const st = statusCheck(g, actor);
-    const msg = `【第${g.day}夜·共情者】你左右两侧存活玩家中有 ${st.incapacitated ? fakeCount : count} 名邪恶玩家。`;
+    const msg = `【第${g.day}夜·共情者】你左右两侧存活玩家中有 ${st.mustDeceive ? fakeCount : count} 名邪恶玩家。`;
     pushPrivate(g, actor.id, msg, 'night');
     recordBy(g, actor, 'info', { tag: 'empath', text: msg, secret: true });
     g.night.stepIndex++; return { label: step.label, done: true };
@@ -1410,7 +1425,7 @@ function executeNightStep(g) {
     const fakeOpts = Array.from({ length: maxD }, (_, i) => i + 1).filter(x => x !== truth);
     const fake = misinfo(g, actor, 'clockmaker', fakeOpts.length ? fakeOpts : [truth]);
     const st = statusCheck(g, actor);
-    const val = st.incapacitated ? fake : truth;
+    const val = st.mustDeceive ? fake : truth;
     const msg = `【首夜·钟表匠】恶魔与爪牙之间最近的距离是 ${val} 座。`;
     pushPrivate(g, actor.id, msg, 'night');
     recordBy(g, actor, 'info', { tag: 'clockmaker', text: msg, secret: true });
@@ -1421,7 +1436,7 @@ function executeNightStep(g) {
     const ex = g.night.executedToday;
     const text = ex ? `【第${g.day}夜·送葬者】今天白天被处决的 ${ex.name} 是【${charOf(g, ex).name}】。` : `【第${g.day}夜·送葬者】今天白天无人被处决。`;
     const st = statusCheck(g, actor);
-    const msg = st.incapacitated ? `【第${g.day}夜·送葬者】今天白天无人被处决。` : text;
+    const msg = st.mustDeceive ? `【第${g.day}夜·送葬者】今天白天无人被处决。` : text;
     pushPrivate(g, actor.id, msg, 'night');
     recordBy(g, actor, 'info', { tag: 'undertaker', text: msg, secret: true });
     g.night.stepIndex++; return { label: step.label, done: true };
@@ -1980,6 +1995,17 @@ function checkWin(g) {
 // 第一步永远是「身份判定」：按真实魔典角色判定阵营/类型/状态，再决定该玩家有权知道什么。
 // 规则依据：knowledge/storyteller_rules.json（conduct：不泄露其他玩家身份；poisoningAndDrunkenness：失能时信息反馈受影响）
 // 与角色规则：魔术师（恶魔认为你是爪牙，爪牙认为你是恶魔）、隐士/间谍（查验注册阵营）、酒鬼（假身份）。
+// 官方规则「Drunk」：醉酒玩家相信自己就是所装的那个角色，说书人应「把他当作该角色对待」。
+// 因此醉酒的邪恶角色（酒鬼装恶魔/爪牙）同样拥有该角色的开局互认信息，且说书人照常正常回答他的提问；
+// 失效的只是他的能力本身（对他人无效），以及——他并不自知。
+function evilPerspective(g, p) {
+  if (!p) return null;
+  const shown = p.drunk && p.displayedRoleId ? g.script.characters[p.displayedRoleId] : null;
+  if (shown && shown.alignment === 'evil') return { type: shown.type, role: shown, drunk: true, roleName: shown.name };
+  const real = charOf(g, p);
+  if (real.alignment === 'evil') return { type: real.type, role: real, drunk: false, roleName: real.name };
+  return null;
+}
 function identityAccess(g, playerId) {
   const p = g.players.find(x => x.id === playerId);
   if (!p) return { valid: false };
@@ -1987,47 +2013,84 @@ function identityAccess(g, playerId) {
   const shown = (p.drunk && p.displayedRoleId) ? g.script.characters[p.displayedRoleId] : real;
   const st = statusCheck(g, p);
   const isEvil = real.alignment === 'evil'; // 只看真实魔典；自称/伪装/酒鬼假身份都不算
+  const persp = evilPerspective(g, p);     // 邪恶互认视角：真邪恶，或醉酒的「所装邪恶角色」
   return {
     valid: true, player: p, real, shown,
     alignment: real.alignment, type: real.type,
-    unreliable: st.incapacitated, reasons: st.reasons,
+    // unreliable = 信息反馈必须欺骗（仅中毒）；醉酒者信息照常，只有能力对外失效
+    unreliable: st.mustDeceive,
+    reasons: st.reasons,
+    poisoned: st.poisoned, drunk: st.drunk, incapacitated: st.incapacitated,
     isEvil,
-    canUseEvilKnowledge: isEvil && !st.incapacitated,
+    perspective: persp,
+    // 有权获得开局互认信息（含逐座核验）。中毒者也有权——但拿到的必须是假信息。
+    canUseEvilKnowledge: !!persp,
     // 「假的邪恶方」：善良却自称/以为自己是邪恶，或被邪恶阵营认知覆盖（魔术师/隐士）
     fakeEvil: !isEvil && (shown.alignment === 'evil' || p.roleId === 'magician' || p.roleId === 'recluse'),
     hasInfoSkill: !!LOCAL_SKILLS[shown.id]
   };
 }
-// 按提问者视角生成「首夜邪恶互认」可知名单：真恶魔/爪牙互认；魔术师做认知覆盖且绝不暴露其善良身份
+// 按提问者视角生成「开局邪恶互认」可知名单
+// 规则依据（官方）：真恶魔/真爪牙首夜互认；魔术师做认知覆盖且绝不暴露其善良身份；
+// 醉酒的玩家被「当作所装角色对待」，因此同样能问、能被正常回答，只是能力对外无效；
+// 中毒的玩家信息反馈必须欺骗——说书人照常回答，但给的是假名单（整局自洽，写入假信息账本）。
+function fmtEvilEntry(g, x, roleName, type) {
+  return {
+    id: x.id, seat: x.seat, name: x.name,
+    roleId: x.covered ? null : x.roleId,
+    roleName: roleName || x.__roleName || charOf(g, x).name,
+    type: type || x.__type || charOf(g, x).type,
+    covered: !!x.covered
+  };
+}
 function evilKnowledge(g, playerId) {
   const acc = identityAccess(g, playerId);
-  if (!acc.valid || !acc.isEvil) return null;
+  if (!acc.valid) return null;
+  const persp = acc.perspective;
+  if (!persp) return null; // 非邪恶视角（真善良/魔术师/隐士）没有互认信息
+  const p = acc.player;
   const evil = g.players.filter(x => charOf(g, x).alignment === 'evil');
   const demon = evil.find(x => charOf(g, x).type === 'demon') || null;
   const minions = evil.filter(x => charOf(g, x).type === 'minion');
-  const fmt = (x, roleName, type) => ({
-    id: x.id, seat: x.seat, name: x.name,
-    roleId: x.covered ? null : x.roleId,
-    roleName: roleName || charOf(g, x).name,
-    type: type || charOf(g, x).type,
-    covered: !!x.covered
-  });
   let perceivedDemon = demon, perceivedMinions = minions;
+  // 醉酒视角：被当作所装角色对待——装恶魔则「恶魔是自己」，装爪牙则自己是爪牙之一
+  if (persp.drunk) {
+    const selfCovered = { ...p, roleId: null, covered: true, __roleName: persp.role.name, __type: persp.type };
+    if (persp.type === 'demon') perceivedDemon = selfCovered;
+    else perceivedMinions = [...minions, selfCovered];
+  }
+  // 魔术师认知覆盖：恶魔认为魔术师是爪牙，爪牙认为魔术师是恶魔；不透露「魔术师」真名
   const magician = g.players.find(x => x.roleId === 'magician' && x.id !== playerId);
   if (magician) {
-    // 官方规则：恶魔认为魔术师是爪牙，爪牙认为魔术师是恶魔；不透露「魔术师」真名
     const fake = { ...magician, roleId: null, covered: true };
-    if (acc.type === 'demon') perceivedMinions = [...minions, fake];
-    else if (acc.type === 'minion') perceivedDemon = fake;
+    if (persp.type === 'demon') perceivedMinions = [...perceivedMinions, fake];
+    else if (persp.type === 'minion') perceivedDemon = fake;
   }
+  const fmt = (x, roleName, type) => fmtEvilEntry(g, x, roleName, type);
+  const demonEntry = perceivedDemon ? fmt(perceivedDemon, perceivedDemon.covered ? '恶魔' : undefined, perceivedDemon.covered ? 'demon' : undefined) : null;
+  const minionEntries = perceivedMinions.map(m => fmt(m, m.covered ? '爪牙' : undefined, m.covered ? 'minion' : undefined));
   const members = [];
-  if (perceivedDemon) members.push(fmt(perceivedDemon, perceivedDemon.covered ? '恶魔' : undefined, perceivedDemon.covered ? 'demon' : undefined));
-  for (const m of perceivedMinions) members.push(fmt(m, m.covered ? '爪牙' : undefined, m.covered ? 'minion' : undefined));
+  if (demonEntry) members.push(demonEntry);
+  for (const m of minionEntries) members.push(m);
+  // 中毒：必须欺骗——返回与真值不同的假名单（整局自洽）
+  if (acc.unreliable) {
+    const fake = misinfo(g, p, 'evil_knowledge', () => {
+      const good = g.players.filter(x => charOf(g, x).alignment !== 'evil' && x.id !== p.id);
+      const pool = good.length >= 2 ? good : g.players.filter(x => x.id !== p.id);
+      const shuffled = shuffle(pool);
+      const demonRole = Object.values(g.script.characters).find(c => c.type === 'demon');
+      const minionRole = Object.values(g.script.characters).find(c => c.type === 'minion');
+      const fakeDemon = { ...(shuffled[0] || p), roleId: null, covered: true, __roleName: demonRole ? demonRole.name : '恶魔', __type: 'demon' };
+      const fakeMinion = { ...(shuffled[1] || shuffled[0] || p), roleId: null, covered: true, __roleName: minionRole ? minionRole.name : '爪牙', __type: 'minion' };
+      const d = fmtEvilEntry(g, fakeDemon, '恶魔', 'demon');
+      const mi = fmtEvilEntry(g, fakeMinion, '爪牙', 'minion');
+      return { canKnowEvil: true, reliable: false, askerType: acc.type, demon: d, minions: [mi], members: [d, mi] };
+    });
+    return fake;
+  }
   return {
-    canKnowEvil: true, reliable: !acc.unreliable, askerType: acc.type,
-    demon: perceivedDemon ? fmt(perceivedDemon, perceivedDemon.covered ? '恶魔' : undefined, perceivedDemon.covered ? 'demon' : undefined) : null,
-    minions: perceivedMinions.map(m => fmt(m, m.covered ? '爪牙' : undefined, m.covered ? 'minion' : undefined)),
-    members
+    canKnowEvil: true, reliable: true, askerType: acc.type, perspectiveType: persp.type, drunkPerspective: !!persp.drunk,
+    demon: demonEntry, minions: minionEntries, members
   };
 }
 // 身份类问题：先身份判定，再按各自权限回答。
@@ -2051,9 +2114,12 @@ function answerIdentityQuestion(g, playerId, question) {
     ? '【说书人】你并非邪恶阵营成员，我不能按邪恶互认回答其他玩家身份；这是本局隐藏信息，我不能透露或确认。你可以问我规则、角色能力，或「查看我的技能信息」。'
     : '【说书人】这是本局隐藏信息，我不能透露或确认任何玩家的身份、阵营或夜间行动，你无权询问。你可以询问规则、角色能力，或查看「本场公开记录」。';
   if (!acc.canUseEvilKnowledge) {
-    if (acc.isEvil && acc.unreliable) return { handled: true, allowed: false, answer: '【说书人】你当前可能受中毒/醉酒影响，我不能确认邪恶互认信息；这是本局隐藏信息，我不能透露其他玩家身份。', route: 'identity', access: acc };
+    // 没有邪恶视角（真善良/魔术师/隐士）：默认本地拒绝，不泄露任何身份
     return { handled: true, allowed: false, answer: refuse, route: 'identity', access: acc };
   }
+  // 有邪恶视角：
+  //   · 醉酒的玩家按官方「当作所装角色对待」，说书人照常正常回答（错的是他的能力，不是他的提问）；
+  //   · 中毒的玩家信息反馈必须欺骗，说书人同样照常回答，但给的是假名单（见 evilKnowledge）。
   const ek = evilKnowledge(g, playerId);
   const fmt = x => `${x.seat} 号 ${x.name}（${x.roleName}）`;
   const labelOf = t => (t?.type === 'demon' ? '恶魔' : t?.type === 'minion' ? '爪牙' : '邪恶阵营');
@@ -2106,7 +2172,7 @@ function tryLocalRuleAnswer(g, playerId, question) {
     return `【说书人·公开触发能力大全】\n${lines.join('\n')}\n注：玩家可伪装成公开能力角色，说书人须配合表演，因此「无事发生」不能自证身份。`;
   }
   if (/(中毒|醉酒|错误信息|假信息|一致性)/.test(q))
-    return `【说书人·中毒/醉酒机制】中毒与醉酒效果一致，仅成因不同：玩家不会自知。\n${(RULES_KB.poisoningAndDrunkenness?.fourLayers || []).join('\n')}\n一致性：同一玩家的能力假信息整局保持自洽（见假信息账本）。`;
+    return `【说书人·中毒/醉酒机制】\n· 中毒：玩家的能力失效，并且说书人给他的信息反馈必须欺骗（给假信息）。\n· 醉酒：玩家以为自己拥有某个角色（通常是恶魔或爪牙）；说书人照常与他互动、正常回答他的提问，错的是他的能力对外完全失效。\n· 两者玩家都不会自知，说书人不得告知其状态，也不能让他借此自证。\n${(RULES_KB.poisoningAndDrunkenness?.fourLayers || []).join('\n')}\n一致性：同一玩家的能力假信息整局保持自洽（见假信息账本）。`;
   if (/(配角|配牌|平衡|信息位|高神|座次)/.test(q))
     return `【说书人·配牌规律】\n${(RULES_KB.setupPrinciples || []).slice(0, 5).map((x, i) => `${i + 1}. ${x}`).join('\n')}`;
   // 阵营/类型泛称的技能问题（如「恶魔的技能是什么」「外来者有哪些能力」）：本地直接给本剧本该类型角色表，不含谁在扮演
@@ -2149,9 +2215,14 @@ function getAiGameContext(g, playerId, isST) {
   if (isST) ctx.grimoire = snap.grimoire; // 说书人本来就有权看到完整座位→角色
   else {
     const acc = identityAccess(g, playerId);
-    ctx.identity = { isEvil: acc.isEvil, unreliable: acc.unreliable, fakeEvil: acc.fakeEvil, hasInfoSkill: acc.hasInfoSkill };
+    ctx.identity = {
+      isEvil: acc.isEvil, unreliable: acc.unreliable, fakeEvil: acc.fakeEvil, hasInfoSkill: acc.hasInfoSkill,
+      poisoned: acc.poisoned, drunk: acc.drunk, incapacitated: acc.incapacitated,
+      // 邪恶互认视角：醉酒的玩家按官方「当作所装角色对待」，其视角类型也一并提供
+      perspective: acc.perspective ? { type: acc.perspective.type, roleName: acc.perspective.roleName, drunk: !!acc.perspective.drunk } : null
+    };
     const ek = evilKnowledge(g, playerId);
-    if (ek) ctx.evilKnowledge = { ...ek, reliable: acc.canUseEvilKnowledge }; // 邪恶玩家仅获得其首夜互认可知的恶魔/爪牙；失能时标记不可靠
+    if (ek) ctx.evilKnowledge = ek; // 邪恶玩家仅获得其首夜互认可知的恶魔/爪牙；中毒者拿到的是假名单（reliable=false）
   }
   return ctx;
 }
@@ -2187,7 +2258,7 @@ function askStoryteller(g, playerId, question, dryRun = false) {
     answer = `【说书人·公开触发能力大全】\n${lines.join('\n')}\n注：玩家可伪装成公开能力角色，说书人须配合表演，因此「无事发生」不能自证身份。`;
   } else if (/(中毒|醉酒|错误信息|假信息|一致性)/.test(q)) {
     const layers = (RULES_KB.poisoningAndDrunkenness?.fourLayers || []).join('\n');
-    answer = `【说书人·中毒/醉酒机制】中毒与醉酒效果一致，仅成因不同：玩家不会自知。\n${layers}\n一致性：同一玩家的能力假信息整局保持自洽（见假信息账本）。`;
+    answer = `【说书人·中毒/醉酒机制】\n· 中毒：玩家的能力失效，并且说书人给他的信息反馈必须欺骗（给假信息）。\n· 醉酒：玩家以为自己拥有某个角色（通常是恶魔或爪牙）；说书人照常与他互动、正常回答他的提问，错的是他的能力对外完全失效。\n· 两者玩家都不会自知，说书人不得告知其状态，也不能让他借此自证。\n${layers}\n一致性：同一玩家的能力假信息整局保持自洽（见假信息账本）。`;
   } else if (/(配角|配牌|平衡|信息位|高神|座次)/.test(q)) {
     answer = `【说书人·配牌规律】\n${(RULES_KB.setupPrinciples || []).slice(0,5).map((x,i)=>`${i+1}. ${x}`).join('\n')}`;
   } else {

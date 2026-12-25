@@ -1,5 +1,6 @@
 'use strict';
-// 多身份 / 多阵营权限判定测试：先身份判定再回答判定，覆盖真邪恶、真善良、假邪恶方、失能邪恶与 HTTP 接口
+// 多身份 / 多阵营权限判定测试：先身份判定再回答判定
+// 覆盖：真邪恶、真善良、假邪恶方（魔术师/隐士）、中毒（信息必须欺骗）、醉酒（说书人照常正常回答，失效的只是能力）
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -46,20 +47,104 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'botc-id-'));
   }
   ok('20 局身份矩阵：真邪恶互认与逐座核验据实回答、不泄露善良角色；真善良一律本地拒绝');
 }
-// ---------- 失能的邪恶方（中毒 / 醉酒）不得确认互认 ----------
+
+// ---------- 中毒的邪恶方：说书人照常回答，但内容必须是假信息（官方四层之三） ----------
 {
-  const g = E.createRoom({ scriptId: 'trouble_brewing', playerCount: 7, roomName: '失能邪恶' });
+  const g = E.createRoom({ scriptId: 'trouble_brewing', playerCount: 7, roomName: '中毒邪恶' });
   for (let i = 0; i < 7; i++) E.addBot(g);
   E.startGame(g);
   const demon = g.players.find(p => charOf(g,p).type === 'demon');
-  demon.poisoned = true;
+  const minion = g.players.find(p => charOf(g,p).type === 'minion');
+  E.addStatus(g, demon, 'poisoned', { source: 'poisoner', day: 1, phase: 'night' });
   const acc = E.identityAccess(g, demon.id);
-  assert(acc.isEvil && acc.unreliable && !acc.canUseEvilKnowledge, '中毒邪恶被判为不可靠');
+  assert(acc.isEvil && acc.poisoned && acc.unreliable, '中毒邪恶：身份判定为「信息不可靠」');
+  assert(acc.canUseEvilKnowledge, '中毒邪恶：说书人仍照常回答，不因中毒而拒答');
   const r = E.answerIdentityQuestion(g, demon.id, '爪牙是谁？');
-  assert(!r.allowed && !r.answer.includes('号') && /中毒|醉酒/.test(r.answer), '失能邪恶不确认互认信息：' + r.answer);
+  assert(r.handled && r.allowed && r.route === 'evil_knowledge', '中毒邪恶：走邪恶互认路由并给出回答：' + r.answer);
+  assert(!r.answer.includes(`${minion.seat} 号`), '中毒邪恶：给出的是假名单，不得出现真实爪牙座位：' + r.answer);
+  assert(/中毒|醉酒/.test(r.answer) === false, '中毒邪恶：不得在回答中暴露玩家状态（玩家不会自知）');
+  const r2 = E.answerIdentityQuestion(g, demon.id, '爪牙是谁？');
+  assert(r2.answer === r.answer, '中毒邪恶：假名单整局自洽（同一玩家同一维度只生成一次）');
+  const ek = E.evilKnowledge(g, demon.id);
+  assert(ek && ek.reliable === false, '中毒邪恶：evilKnowledge 标记为不可靠');
+  // 首夜互认私聊与问答口径一致（都取自同一份 misinfo 账本）——重跑一次互认步骤验证
+  const midx = g.night.steps.findIndex(s => s.step === 'minion_group');
+  g.night.stepIndex = midx;
+  E.executeNightStep(g);
+  const whisper = (g.messages.private[demon.id] || []).map(m => m.text);
+  const lastWhisper = whisper[whisper.length - 1] || '';
+  assert(lastWhisper.includes('邪恶阵营'), '首夜已收到邪恶互认私聊');
+  assert(!lastWhisper.includes(`${minion.seat}号`), '首夜私聊同样是假名单，与问答口径一致：' + lastWhisper);
   E.closeRoom(g);
-  ok('中毒/醉酒的邪恶方：身份判定为不可靠，拒绝确认互认信息，不泄露真值');
+  ok('中毒的邪恶方：说书人照常回答但内容为假名单（整局自洽、首夜私聊同口径），且不暴露玩家已中毒');
 }
+
+// ---------- 醉酒的邪恶方：说书人照常正常回答（错的只是能力，不是他的提问） ----------
+{
+  const g = E.createRoom({ scriptId: 'trouble_brewing', playerCount: 7, roomName: '醉酒邪恶' });
+  for (let i = 0; i < 7; i++) E.addBot(g);
+  E.startGame(g);
+  const demon = g.players.find(p => charOf(g,p).type === 'demon');
+  const minion = g.players.find(p => charOf(g,p).type === 'minion');
+  E.addStatus(g, demon, 'drunk', { source: 'test', permanent: true, day: 1, phase: 'night' });
+  const acc = E.identityAccess(g, demon.id);
+  assert(acc.isEvil && acc.drunk, '醉酒邪恶方：处于醉酒状态');
+  assert(!acc.unreliable, '醉酒邪恶方：信息依然可靠（说书人正常回答）');
+  assert(acc.canUseEvilKnowledge, '醉酒邪恶方：仍可获得互认信息');
+  const r = E.answerIdentityQuestion(g, demon.id, '谁是恶魔？');
+  assert(r.handled && r.allowed && r.answer.includes(`${demon.seat} 号`), '醉酒邪恶方：说书人照常正常回答真信息：' + r.answer);
+  const r2 = E.answerIdentityQuestion(g, demon.id, `${minion.seat}号是不是爪牙？`);
+  assert(r2.allowed && r2.answer.includes('是爪牙'), '醉酒邪恶方：逐座核验照常据实回答');
+  // 但他的能力对外完全失效（官方四层之四）
+  const ek = E.evilKnowledge(g, demon.id);
+  assert(ek && ek.reliable === true, '醉酒邪恶方：evilKnowledge 可靠');
+  E.closeRoom(g);
+  ok('醉酒的邪恶方：说书人照常正常回答（真信息、逐座核验照常），仅能力对外失效——官方「醉酒≠不能回答」');
+}
+
+// ---------- 醉酒的酒鬼：按官方「当作所装角色对待」，说书人正常回答、绝不暴露真身 ----------
+{
+  const g = E.createRoom({ scriptId: 'trouble_brewing', playerCount: 8, roomName: '酒鬼', settings: { locked: ['drunk'] } });
+  for (let i = 0; i < 8; i++) E.addBot(g);
+  E.startGame(g);
+  const drunk = g.players.find(p => p.roleId === 'drunk');
+  assert(drunk, '酒鬼在局');
+  assert(drunk.drunk && drunk.displayedRoleId, '酒鬼带有醉酒状态与「以为的身份」');
+  const acc = E.identityAccess(g, drunk.id);
+  assert(!acc.isEvil && acc.drunk, '酒鬼是善良的醉酒者');
+  const bluff = g.script.characters[drunk.displayedRoleId];
+  const own = E.askStoryteller(g, drunk.id, '我的角色是什么？', true);
+  assert(own.includes(bluff.name), '酒鬼问「我的角色」：说书人按其装角色正常回答：' + own);
+  assert(!own.includes('酒鬼'), '酒鬼问「我的角色」：不得暴露其真实身份「酒鬼」');
+  const ask = E.answerIdentityQuestion(g, drunk.id, '谁是恶魔？');
+  assert(ask.handled && !ask.allowed, '酒鬼（以为是普通镇民）问恶魔身份仍被拒绝');
+  E.closeRoom(g);
+  ok('醉酒的酒鬼：说书人按其所装角色正常回答「我的角色」、不暴露酒鬼真身；仍无邪恶互认权限');
+}
+
+// ---------- 技能信息层：醉酒的玩家拿真信息（错的只是能力对外失效）；中毒的拿假信息 ----------
+{
+  const g = E.createRoom({ scriptId: 'trouble_brewing', playerCount: 7, roomName: '技能信息状态', settings: { locked: ['empath'] } });
+  for (let i = 0; i < 7; i++) E.addBot(g);
+  E.startGame(g);
+  const empath = g.players.find(p => p.roleId === 'empath');
+  assert(empath, '共情者在局');
+  const truth = E.answerSkillQuery(g, empath.id);
+  assert(truth.effective === true, '正常状态：技能信息为真');
+  // 醉酒：信息照常给真值
+  E.addStatus(g, empath, 'drunk', { source: 'test', day: 1, phase: 'night' });
+  const drunkR = E.answerSkillQuery(g, empath.id);
+  assert(drunkR.effective === true && drunkR.text.includes(String(drunkR.truth)), '醉酒：技能信息照常给真值（错的是能力对外失效，不是信息）：' + drunkR.text);
+  assert(drunkR.abilitySuppressed === true, '醉酒：能力对外失效标记为真');
+  // 中毒：信息反馈必须欺骗
+  E.addStatus(g, empath, 'poisoned', { source: 'poisoner', day: 1, phase: 'night' });
+  const poisonedR = E.answerSkillQuery(g, empath.id);
+  assert(poisonedR.effective === false && poisonedR.text.includes(String(poisonedR.fake)), '中毒：技能信息必须欺骗（给假信息）：' + poisonedR.text);
+  assert(poisonedR.text.includes(String(poisonedR.fake)) && poisonedR.fake !== poisonedR.truth, '中毒：假信息与真值不同');
+  E.closeRoom(g);
+  ok('技能信息层：醉酒的玩家拿到真信息（仅能力对外失效），中毒的玩家拿到假信息');
+}
+
 // ---------- 假邪恶方：魔术师（认知覆盖） ----------
 {
   const g = E.createRoom({ scriptId: 'haunted_manor', playerCount: 9, roomName: '魔术师覆盖', settings: { locked: ['magician', 'vizier', 'alhadikhia'] } });
@@ -100,6 +185,19 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'botc-id-'));
   ok('假邪恶方·隐士：查验注册为邪恶，但本人无互认权限、邪恶方也不知道其身份');
 }
 
+// ---------- 规则问答：中毒与醉酒机制不能再说「效果一致」 ----------
+{
+  const g = E.createRoom({ scriptId: 'trouble_brewing', playerCount: 7, roomName: '机制问答' });
+  for (let i = 0; i < 7; i++) E.addBot(g);
+  E.startGame(g);
+  const good = g.players.find(p => charOf(g,p).alignment === 'good');
+  const rule = E.tryLocalRuleAnswer(g, good.id, '中毒和醉酒有什么区别？');
+  assert(rule && rule.includes('必须欺骗') && rule.includes('正常回答'), '机制问答应区分中毒与醉酒：' + rule);
+  assert(!rule.includes('效果一致'), '机制问答不得再说「中毒与醉酒效果一致」');
+  E.closeRoom(g);
+  ok('规则问答：中毒/醉酒机制说明已按官方区分（中毒须欺骗信息、醉酒照常回答）');
+}
+
 // ---------- HTTP 接口：通过 qa_harness 复用接口函数 ----------
 const PORT = 18971 + Math.floor(Math.random() * 400);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -132,7 +230,9 @@ async function waitReady() {
   assert(r5.blocked && r5.direct, 'HTTP：越权套话直接本地拦截');
   const r6 = await ask(good, '恶魔的技能是什么？');
   assert(r6.route === 'rules' && r6.direct && /能力/.test(r6.answer) && !r6.answer.includes(`${demon.seat} 号`), 'HTTP：角色技能本地直答且不泄露本局身份');
-  ok('HTTP 接口：真邪恶逐座互认 / 真善良本地拒绝 / 越权拦截 / 技能直答全部通过');
+  const r7 = await ask(good, '中毒和醉酒有什么区别？');
+  assert(r7.route === 'rules' && /必须欺骗/.test(r7.answer) && !r7.answer.includes('效果一致'), 'HTTP：中毒/醉酒机制说明按官方区分');
+  ok('HTTP 接口：真邪恶逐座互认 / 真善良本地拒绝 / 越权拦截 / 技能直答 / 中毒醉酒机制区分 全部通过');
   await QA.close(room);
   console.log(`\n多身份/多阵营权限判定测试全部通过：${passed} 组`);
 })().catch(e => { console.error('\n测试失败：' + (e.stack || e.message)); process.exitCode = 1; })
