@@ -496,18 +496,13 @@ function renderWaiting() {
           </div>
           <input class="input wl-remark" data-pid="${esc(p.id)}" value="${esc(drafts[p.id] ?? p.remark ?? '')}" placeholder="说书人备注（如：阿杰 / 第一次玩）" maxlength="16">
         </div>
-        <button class="wl-del" data-pid="${esc(p.id)}" aria-label="移出房间">×</button>
+        <button class="wl-del" data-pid="${esc(p.id)}" aria-label="移出房间" title="把该玩家移出房间（座位释放，可重新入座）">移除</button>
       </div>`;
     }).join('');
     listBox.querySelectorAll('.wl-seat').forEach(el => el.onchange = () => postPlayerMeta(el.dataset.pid, { seat: Number(el.value) }));
     listBox.querySelectorAll('.wl-remark').forEach(el => el.onchange = () => postPlayerMeta(el.dataset.pid, { remark: el.value }));
     listBox.querySelectorAll('.wl-name').forEach(el => el.onclick = () => openProfileModal(el.dataset.pid));
-    listBox.querySelectorAll('.wl-del').forEach(el => el.onclick = () => {
-      const p = view.grimoire.find(x => x.id === el.dataset.pid);
-      if (!p || !confirm(`把 ${p.name} 移出房间？`)) return;
-      api(`/api/games/${state.gameId}/lobby/remove`, 'POST', { stKey: state.stKey, playerId: p.id })
-        .then(j => { applyView(j.view); toast('已移出房间'); }).catch(e => toast(e.message));
-    });
+    listBox.querySelectorAll('.wl-del').forEach(el => el.onclick = () => removePlayerFlow(el.dataset.pid));
     if (activePid) {
       const again = [...listBox.querySelectorAll('.wl-remark, .wl-seat')].find(el => el.dataset.pid === activePid && el.className.includes(activeCls.split(' ')[0]));
       if (again) { again.focus(); if (selStart !== null && 'setSelectionRange' in again) { try { again.setSelectionRange(selStart, selStart); } catch (e) {} } }
@@ -887,6 +882,26 @@ function renderRoundTable() {
     .replace('<div class="round-table"', `<div id="roundTable" class="round-table" data-sig="${esc(sig)}"`);
   $('roundTable').querySelectorAll('.round-seat').forEach(el => { el.onclick = () => openSeatModal(el.dataset.seatId); });
 }
+/* 说书人「移除玩家」：等待期 = 移出房间；对局中 = 该玩家离席（座位释放、令牌作废、按死亡结算持续效果） */
+function removePlayerFlow(playerId) {
+  const view = state.view;
+  if (!view) return;
+  const p = (view.grimoire || []).find(x => x.id === playerId);
+  if (!p) return toast('玩家不存在');
+  const waiting = view.phase === 'waiting';
+  const isDemon = p.type === 'demon' || p.alignment === 'evil' && /恶魔|小恶魔|imp/i.test(p.roleName || '');
+  const msg = waiting
+    ? `把 ${p.name}（${p.seat}号）移出房间？\n\n他的座位会释放，可以自己重新入座；已经登录的设备会被踢下线。`
+    : `把 ${p.name}（${p.seat}号）移出本局？\n\n他将视为离席：座位释放、登录令牌作废、身上的中毒/守护等持续效果立即结束。`
+      + (isDemon ? '\n\n⚠ 他是恶魔 —— 恶魔离席等同恶魔死亡，本局将直接判善良阵营胜利。' : '');
+  if (!confirm(msg)) return;
+  api(`/api/games/${state.gameId}/st/remove-player`, 'POST', { stKey: state.stKey, playerId })
+    .then(j => {
+      if (j.view) applyView(j.view);
+      toast(waiting ? `${p.name} 已移出房间` : `${p.name} 已移出本局`);
+    })
+    .catch(e => toast(e.message));
+}
 function openSeatModal(playerId) {
   const view = state.view;
   const p = (view.grimoire || []).find(x => x.id === playerId);
@@ -900,6 +915,7 @@ function openSeatModal(playerId) {
     <div id="seatBrief" class="seat-brief"><div class="hint">正在读取要给他的信息…</div></div>
     <div class="row" style="margin:8px 0 6px">
       <button class="btn btn-accent btn-sm" id="seatOpenChat">打开他的聊天 →</button>
+      <button class="btn btn-danger btn-sm" id="seatRemove">移除该玩家</button>
     </div>
     <p class="hint">真实角色：<b class="${p.alignment === 'evil' ? 'ev' : 'gd'}" style="color:${p.alignment === 'evil' ? 'var(--evil)' : 'var(--good)'};padding:0">${esc(p.roleName)}</b>
       （${p.alignment === 'evil' ? '邪恶' : '善良'} · ${typeLabel(p.type)}）｜${p.alive ? '存活' : '死亡'}
@@ -912,6 +928,7 @@ function openSeatModal(playerId) {
     <div class="row"><button class="btn btn-accent btn-sm" id="copyThis">复制该座位专属链接</button></div>`);
   loadBriefInto('seatBrief', playerId);
   $('seatOpenChat').onclick = () => { closeModal(); openDMChat(playerId); };
+  if ($('seatRemove')) $('seatRemove').onclick = () => { closeModal(); removePlayerFlow(playerId); };
   $('copyThis').onclick = () => copyText(link);
   const move = delta => {
     const order = sorted.map(x => x.id);

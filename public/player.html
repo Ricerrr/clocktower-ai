@@ -22,13 +22,23 @@
       <p>染 · 钟楼谜团　 /　5–15 人</p>
     </div>
     <div class="m-card">
-      <details id="autoOptions"><summary>创建自动主持局</summary>
-<label>总席位<select id="autoSeats"></select></label>
-<label>真人数（其余自动补位）<select id="autoHumans"></select></label>
-<label>节奏<select id="autoSpeed"><option value="fast">快速 · 每人 10 秒</option><option value="normal">好友 · 每人 60 秒</option></select></label>
-<p class="hint">真人到齐后自动发牌。独自试玩选 1 名真人。</p></details>
-<label id="roomLabel" class="field-label">房间号</label>
-      <input id="inRoom" class="input" placeholder="输入朋友分享的房间号" autocapitalize="off" autocomplete="off">
+      <div class="mode-switch" role="tablist">
+        <button type="button" class="mode-btn active" id="modeJoin" role="tab" aria-selected="true">加入朋友房间</button>
+        <button type="button" class="mode-btn" id="modeCreate" role="tab" aria-selected="false">开一局 · AI 说书人</button>
+      </div>
+      <div id="paneJoin">
+        <label id="roomLabel" class="field-label">房间号</label>
+        <input id="inRoom" class="input" placeholder="输入朋友分享的房间号" autocapitalize="off" autocomplete="off">
+      </div>
+      <div id="paneCreate" class="hidden">
+        <label class="field-label">总席位（含 AI 补位）</label>
+        <select id="autoSeats" class="input"></select>
+        <label class="field-label">真人数量（其余由 AI 补位）</label>
+        <select id="autoHumans" class="input"></select>
+        <label class="field-label">节奏</label>
+        <select id="autoSpeed" class="input"><option value="fast">快速 · 每人 10 秒</option><option value="normal">好友 · 每人 60 秒</option></select>
+        <p class="hint">这一局的说书人由 AI 全权接管：夜晚行动、白天推进、提名与投票、技能裁定都由 AI 处理。真人照常入座参与。</p>
+      </div>
       <label class="field-label">昵称</label>
       <input id="inName" class="input" placeholder="输入你的名字" maxlength="16" autocomplete="off">
       <label class="field-label">座位密码（4-8 位数字）</label>
@@ -77,6 +87,7 @@
           <div class="wx-head">
             <b id="chatPeerTitle">公聊</b>
             <span id="chatPeerSub" class="hint"></span>
+            <button id="chatPeerNom" class="btn btn-ghost btn-sm hidden">发起提名</button>
           </div>
           <div id="evilMembers" class="hint hidden" style="margin:0 0 6px"></div>
           <div id="chatLog" class="chat-log wx-log"></div>

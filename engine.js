@@ -642,6 +642,76 @@ function removeWaitingPlayer(g, playerId) {
   saveGames();
   return p;
 }
+// 说书人「移除玩家」：等待期 = 移出房间（座位释放，可重新入座）；
+// 对局中 = 该玩家离席：座位释放、令牌作废、按「死亡」结算其持续效果，
+// 若他是恶魔则视为恶魔死亡（可触发猩红女巫继任），并重新判定胜负。
+function removePlayer(g, playerId) {
+  const p = g.players.find(x => x.id === playerId);
+  if (!p) throw new Error('玩家不存在');
+  if (g.phase === 'waiting') {
+    const removed = removeWaitingPlayer(g, playerId);
+    pushPublic(g, `【说书人】${removed.name} 已被移出房间，${removed.seat} 号位重新开放。`, 'system');
+    return { phase: 'waiting', removed: { id: removed.id, name: removed.name, seat: removed.seat } };
+  }
+  if (g.phase === 'ended') throw new Error('本局已结束');
+
+  const wasDemon = charOf(g, p).type === 'demon';
+  const wasMinion = charOf(g, p).type === 'minion';
+  const snapshot = { id: p.id, name: p.name, seat: p.seat, roleName: charOf(g, p).name, wasDemon, wasMinion, wasAlive: p.alive };
+
+  // 1) 若正等待他行动 → 直接跳过，夜序不卡死
+  if (g.night && g.night.awaiting && g.night.awaiting.playerId === p.id) {
+    try { skipAwaiting(g, 'skip'); } catch (e) { g.night.awaiting = null; }
+  }
+  // 2) 他若正在发言 → 从发言队列移除并修正游标
+  if (g.dayState) {
+    if (Array.isArray(g.dayState.speechOrder)) {
+      const idx = g.dayState.speechOrder.indexOf(p.id);
+      if (idx >= 0) g.dayState.speechOrder.splice(idx, 1);
+      if (g.dayState.speechIndex >= g.dayState.speechOrder.length) g.dayState.speechIndex = g.dayState.speechOrder.length - 1;
+    }
+    // 若他正被提名 → 取消该提名
+    const cn = g.dayState.currentNomination;
+    if (cn && cn.nomineeId === p.id) { g.dayState.currentNomination = null; g.dayState.nominations = (g.dayState.nominations || []).filter(n => n.nomineeId !== p.id); }
+    g.dayState.nominations = (g.dayState.nominations || []).filter(n => n.nomineeId !== p.id && n.nominatorId !== p.id);
+    if (g.dayState.executed && g.dayState.executed.id === p.id) g.dayState.executed = null;
+  }
+  // 3) 他待核对的申请 → 作废
+  if (Array.isArray(g.approvals)) {
+    for (const a of g.approvals) if (a.playerId === p.id && a.status === 'pending') { a.status = 'revoked'; a.reason = '玩家已离席'; }
+  }
+  // 4) 结算其身上的持续效果（官方：死亡即失去能力与持续效果）
+  applyDeathEffects(g, p);
+  p.alive = false;
+  // 5) 从玩家表移除（座位释放，座号不重排 —— 符合 BOTC 座次语义）
+  const i = g.players.findIndex(x => x.id === playerId);
+  if (i >= 0) g.players.splice(i, 1);
+  delete g.playerTokens[p.id];
+  if (g.messages.private) delete g.messages.private[p.id];
+  if (g.evilChat && Array.isArray(g.evilChat)) g.evilChat = g.evilChat.filter(m => m.from !== p.id && m.to !== p.id);
+  // 5b) 其余玩家座号自动前移（保持 1..n 连续）—— 空座位会让「邻座」与圆桌显示产生歧义，
+  //     官方桌游中玩家离席后其余人也会顺势挪位，因此这里统一压缩座号并记录变更
+  const seatChanges = [];
+  g.players.slice().sort((a, b) => a.seat - b.seat).forEach((x, k) => {
+    if (x.seat !== k + 1) { seatChanges.push({ id: x.id, name: x.name, from: x.seat, to: k + 1 }); x.seat = k + 1; }
+  });
+  // 6) 派生字段重算（邻座、邪恶距离）
+  recomputeDerived(g);
+  // 7) 恶魔离席 → 视同恶魔死亡，可触发猩红女巫继任
+  if (wasDemon) tryScarletWoman(g);
+  // 8) 重新判定胜负
+  checkWin(g);
+
+  const msg = `【说书人】${snapshot.seat}号 ${snapshot.name} 已被移出本局，座位释放。`;
+  pushPublic(g, msg, 'system');
+  if (seatChanges.length) {
+    pushPublic(g, `【说书人】座号已自动前移：${seatChanges.map(c => `${c.from}号 ${c.name} → ${c.to}号`).join('、')}。`, 'system');
+  }
+  record(g, 'player_removed', { actorId: p.id, actorName: p.name, seat: p.seat, text: msg + (seatChanges.length ? '（其后座号前移）' : ''), secret: false });
+  g.log.push({ at: Date.now(), text: `说书人移除了玩家 ${p.name}（${p.seat}号）` });
+  saveGames();
+  return { phase: g.phase, removed: snapshot, seatChanges };
+}
 function startGame(g) {
   if (g.phase !== 'waiting') throw new Error('房间已开局或已结束');
   const n = g.players.length;
@@ -866,16 +936,25 @@ function ringDistance(i, j, n) {
 // 在「开局 / 角色变化 / 人数变化 / 座次变化 / 生死变化」后调用，预存：
 // 左右邻座、邻座是否邪恶、存活邻座邪恶数、距最近邪恶的座位距离、邪恶阵营两两距离
 function recomputeDerived(g) {
-  const ring = g.players.slice().sort((a, b) => a.seat - b.seat);
-  const n = ring.length;
+  const sorted = g.players.slice().sort((a, b) => a.seat - b.seat);
+  const n = sorted.length;
   if (!n) return g.derived = { version: (g.derived?.version || 0) + 1, at: Date.now(), total: 0, aliveCount: 0, evilCount: 0, aliveEvilCount: 0, evilPairs: [] };
-  const aliveRing = ring.filter(p => p.alive);
-  const evilIdx = ring.map((p, i) => ({ p, i })).filter(x => charOf(g, x.p).alignment === 'evil');
+  // 座位环按「物理座位号」构建：座位号有缺口（玩家离席 / 说书人换座留空）时，空位保留为 null。
+  // 这样左右邻座与距离都按真实座位算 —— 空位两侧的玩家不会被误判为邻座。
+  const minSeat = 1;                            // 座位号从 1 起，空位保留为 null
+  const maxSeat = sorted[sorted.length - 1].seat;
+  const bySeat = new Map(sorted.map(p => [p.seat, p]));
+  const ring = [];
+  for (let s = minSeat; s <= maxSeat; s++) ring.push(bySeat.get(s) || null);
+  const slots = ring.length;                  // 座位总数（含空位）
+  const occupied = ring.filter(Boolean);      // 实际在座的玩家
+  const aliveRing = occupied.filter(p => p.alive);
+  const evilIdx = ring.map((p, i) => ({ p, i })).filter(x => x.p && charOf(g, x.p).alignment === 'evil');
   const aliveEvilIdx = evilIdx.filter(x => x.p.alive);
   const pairs = [];
   for (let a = 0; a < evilIdx.length; a++) {
     for (let b = a + 1; b < evilIdx.length; b++) {
-      const d = ringDistance(evilIdx[a].i, evilIdx[b].i, n);
+      const d = ringDistance(evilIdx[a].i, evilIdx[b].i, slots);
       pairs.push({
         aId: evilIdx[a].p.id, aName: evilIdx[a].p.name, aSeat: evilIdx[a].p.seat,
         bId: evilIdx[b].p.id, bName: evilIdx[b].p.name, bSeat: evilIdx[b].p.seat,
@@ -886,20 +965,21 @@ function recomputeDerived(g) {
   const isEvil = x => !!x && charOf(g, x).alignment === 'evil';
   const regEvil = x => !!x && registersAsEvil(g, x);
   ring.forEach((p, i) => {
-    const left = n > 1 ? ring[(i - 1 + n) % n] : null;
-    const right = n > 1 ? ring[(i + 1) % n] : null;
+    if (!p) return;
+    const left = slots > 1 ? ring[(i - 1 + slots) % slots] : null;
+    const right = slots > 1 ? ring[(i + 1) % slots] : null;
     const ai = aliveRing.findIndex(x => x.id === p.id);
     const aliveLeft = ai >= 0 && aliveRing.length > 1 ? aliveRing[(ai - 1 + aliveRing.length) % aliveRing.length] : null;
     const aliveRight = ai >= 0 && aliveRing.length > 1 ? aliveRing[(ai + 1) % aliveRing.length] : null;
     let nearest = null, nearestAlive = null;
     for (const e of evilIdx) {
       if (e.p.id === p.id) continue;
-      const d = ringDistance(i, e.i, n);
+      const d = ringDistance(i, e.i, slots);
       if (!nearest || d < nearest.distance) nearest = { playerId: e.p.id, name: e.p.name, seat: e.p.seat, distance: d, alive: e.p.alive };
     }
     for (const e of aliveEvilIdx) {
       if (e.p.id === p.id) continue;
-      const d = ringDistance(i, e.i, n);
+      const d = ringDistance(i, e.i, slots);
       if (!nearestAlive || d < nearestAlive.distance) nearestAlive = { playerId: e.p.id, name: e.p.name, seat: e.p.seat, distance: d };
     }
     const nbAll = [left, right].filter(Boolean);
@@ -1504,11 +1584,15 @@ function executeNightStep(g) {
   // 钟表匠：纯信息技能，本地直接算恶魔与爪牙最近座次距离；即使剧本标记 guide 也自动结算（仅显示给说书人）
   if (s === 'clockmaker') {
     const ring = g.players.slice().sort((a, b) => a.seat - b.seat);
-    const dIdx = ring.findIndex(p => p.alive && charOf(g, p).type === 'demon');
+    const demon = ring.find(p => p.alive && charOf(g, p).type === 'demon');
+    const aliveMinions = ring.filter(p => p.alive && charOf(g, p).type === 'minion');
+    const span = seatSpan(g);
+    const dIdx = demon ? ring.indexOf(demon) : -1;
     const mIdx = ring.map((p, i) => ({ p, i })).filter(x => x.p.alive && charOf(g, x.p).type === 'minion');
     let truth = 0;
-    if (dIdx >= 0 && mIdx.length) truth = Math.min(...mIdx.map(x => ringDistance(dIdx, x.i, ring.length)));
-    const maxD = Math.max(1, Math.floor(ring.length / 2));
+    // 距离按物理座位号计算（座位有缺口时不压缩），与 recomputeDerived 的座位环一致
+    if (dIdx >= 0 && mIdx.length) truth = Math.min(...mIdx.map(x => ringDistanceSeats(demon.seat, x.p.seat, span)));
+    const maxD = Math.max(1, Math.floor(span / 2));
     const fakeOpts = Array.from({ length: maxD }, (_, i) => i + 1).filter(x => x !== truth);
     const fake = misinfo(g, actor, 'clockmaker', fakeOpts.length ? fakeOpts : [truth]);
     const st = statusCheck(g, actor);
@@ -2664,6 +2748,11 @@ function storyView(g) {
 // ---------------- 说书人：玩家简报 / AI 建议回复（短答） ----------------
 function roleAbilityOf(g, p) { return charOf(g, p)?.ability || ''; }
 function ringDistanceSeats(a, b, n) { const d = Math.abs(a - b); return Math.min(d, n - d); }
+// 座位环长度：按最大座位号算（含空位），与 recomputeDerived 的物理座位环保持一致
+function seatSpan(g) {
+  const seats = (g.players || []).map(p => p.seat).filter(s => Number.isInteger(s) && s > 0);
+  return seats.length ? Math.max(...seats) : 1;
+}
 function stripMsgPrefix(t) { return String(t || '').replace(/^【[^】]*】\s*/, '').replace(/\s+/g, ' ').trim(); }
 function mentionedPlayers(g, q) {
   const out = [];
@@ -2713,7 +2802,7 @@ function suggestReply(g, playerId, typedQuestion = '') {
   if (!q) throw new Error('没有可建议回复的问题');
   const t = q.replace(/\s+/g, '');
   const who = mentionedPlayers(g, q);
-  const n = g.players.length || 1;
+  const n = seatSpan(g);
   // 1) 距离类：两玩家之间距离 / 恶魔与爪牙最近距离 / 某玩家距最近邪恶
   if (/(距离|多远|几座|相隔|间隔|相距)/.test(t)) {
     if (who.length >= 2) return { text: `${ringDistanceSeats(who[0].seat, who[1].seat, n)} 座`, route: 'suggest:distance', playerId };
@@ -3015,7 +3104,7 @@ module.exports = {
   automatedGames:()=>Array.from(games.values()).filter(g=>g.director&&!g.winner),
   aiTeammateGames:()=>Array.from(games.values()).filter(g=>g.aiTeammates&&!g.director&&!g.winner),
   listScripts, getScript, saveScript, validateScript, defaultSettings,
-  assignRoles, createGame, createRoom, joinRoom, addBot, hashPin, updatePlayerMeta, removeWaitingPlayer, startGame,
+  assignRoles, createGame, createRoom, joinRoom, addBot, hashPin, updatePlayerMeta, removeWaitingPlayer, removePlayer, startGame,
   getGame, getPlayerView, getStorytellerView, beginNight, tickGame,
   executeNightStep, submitNightAction, skipNightAction, confirmNightAction, nightAutoRun, finishNight,
   addSkillEvent, suggestReply, playerBriefing,

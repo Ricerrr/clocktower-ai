@@ -237,6 +237,35 @@ app.post('/api/dealer',wrap(async(req,res)=>{
   ok(res,await Dealer.settings(req.body));
 }));
 app.post('/api/auto',wrap((req,res)=>ok(res,Director.create(req.body))));
+// 玩家自助开房：说书人角色全部交给 AI 主持（Director 自动推进夜晚、白天、提名、投票与技能申请）。
+// 不需要说书人密码 —— 任何玩家都能开一局并立刻入座；说书人（真人）若想介入可再开一个房间。
+const playerRoomGuard = new Map(); // ip -> { count, until }
+function playerRoomLimited(ip) {
+  const x = playerRoomGuard.get(ip);
+  if (!x) return false;
+  if (x.until && x.until > Date.now()) return x.count >= 5; // 每分钟最多开 5 局
+  playerRoomGuard.delete(ip);
+  return false;
+}
+app.post('/api/player/rooms', wrap((req, res) => {
+  const ip = req.ip || req.socket?.remoteAddress || '';
+  if (playerRoomLimited(ip)) throw new Error('开房过于频繁，请稍后再试');
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  const pin = String(b.pin || '').trim();
+  if (!name) throw new Error('请填写昵称');
+  if (!/^\d{4,8}$/.test(pin)) throw new Error('请填写 4-8 位数字座位密码');
+  const seats = Math.max(5, Math.min(15, Number(b.seats) || 9));
+  const humans = Math.max(1, Math.min(seats, Number(b.humans) || 1));
+  const scriptId = String(b.scriptId || 'trouble_brewing');
+  if (scriptId !== 'trouble_brewing') throw new Error('AI 主持目前仅支持「暗流涌动」');
+  const r = Director.create({ seats, humans, fast: !!b.fast, name, pin, scriptId });
+  const g = E.getGame(r.gameId);
+  if (g) { g.roomName = `AI 主持 · ${name}`; E.persist(); }
+  const prev = playerRoomGuard.get(ip);
+  playerRoomGuard.set(ip, { count: (prev?.count || 0) + 1, until: prev?.until && prev.until > Date.now() ? prev.until : Date.now() + 60000 });
+  ok(res, { ...r, seats, humans, scriptId, roomName: g ? g.roomName : `AI 主持 · ${name}` });
+}));
 setInterval(()=>{
  for(const g of E.automatedGames()){
   try{Director.step(g)}catch(e){LOG.error('director',e)}
@@ -315,6 +344,13 @@ app.post('/api/games/:id/lobby/remove', wrap((req, res) => {
   requireST(g, req.body.stKey);
   E.removeWaitingPlayer(g, req.body.playerId);
   ok(res, { view: E.getStorytellerView(g) });
+}));
+// 说书人「移除玩家」：等待期移出房间、对局中按离席处理（座位释放、令牌作废、重判胜负）
+app.post('/api/games/:id/st/remove-player', wrap((req, res) => {
+  const g = requireGame(req.params.id);
+  if (req.body?.stKey) requireST(g, req.body.stKey); else requireSTAuth(req);
+  const r = E.removePlayer(g, req.body.playerId);
+  ok(res, { result: r, view: E.getStorytellerView(g) });
 }));
 // 开局第一步：先分配角色（只生成预览，不改变阶段、不下发角色给玩家），由说书人确认后再调用 /start
 app.post('/api/games/:id/deal', wrap(async (req, res) => {

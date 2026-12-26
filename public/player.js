@@ -155,6 +155,17 @@ function renderChat() {
   if (cur && cur.key === 'evil') sub = '仅邪恶阵营队友可见';
   if (peer) sub = `${peer.alive === false ? '已死亡 · ' : ''}只有你们两人能看到`;
   setTextIfChanged('chatPeerSub', sub);
+  // 私聊对象可发起提名（点圆桌头像直接私聊后，无需再回圆桌页）
+  const nomBtn = $('chatPeerNom');
+  if (nomBtn) {
+    const canNom = !!peer && view.me?.alive && view.phase === 'day' && view.dayState?.mode === 'nomination' && !view.dayState.currentNomination;
+    nomBtn.classList.toggle('hidden', !canNom);
+    nomBtn.onclick = () => {
+      if (!peer) return;
+      api(`/api/games/${state.gameId}/day/nominate`, 'POST', { ...auth(), targetId: peer.id })
+        .then(() => { toast('提名已提交'); return refreshView(); }).catch(e => toast(e.message));
+    };
+  }
   const inp = $('chatInput');
   if (inp) {
     const ph = cur?.key === 'public' ? '对所有人说话…' : cur?.key === 'st' ? '问规则 / 自己的状态 / 能力裁定…'
@@ -267,7 +278,12 @@ function renderWaiting() {
       .replace('<div class="round-table"', `<div id="waitRoundTable" class="round-table" data-sig="${esc(rSig)}"`);
     $('waitRoundTable').querySelectorAll('.round-seat').forEach(el => {
       const p = (view.players || []).find(x => x.id === el.dataset.seatId);
-      el.onclick = () => toast(p ? `${p.seat}号 ${p.name}${p.id === state.playerId ? '（你）' : ''}` : '');
+      el.onclick = (ev) => {
+        if (!p) return;
+        if (ev && ev.target && ev.target.closest && ev.target.closest('.rs-name'))
+          return toast(`${p.seat}号 ${p.name}${p.id === state.playerId ? '（你）' : ''}`);
+        chatWithPlayer(p.id);
+      };
     });
   }
 }
@@ -370,12 +386,23 @@ function renderRoundTable() {
     selected: state.playerId, speakerId, centerLabel: '第 '+view.day+(view.phase==='night'?' 夜':view.winner?' 天 · 终局':' 天') })
     .replace('<div class="round-table"', `<div id="roundTable" class="round-table" data-sig="${esc(sig)}"`);
   $('roundTable').querySelectorAll('.round-seat').forEach(el => {
-    el.onclick = () => {
+    el.onclick = (ev) => {
       const id = el.dataset.seatId;
       if (id === state.playerId) return toast('这是你的座位');
-      openPlayerModal(id);
+      // 点头像（座位号圆圈）→ 直接私聊；点名字 → 打开详情（提名等操作）
+      if (ev && ev.target && ev.target.closest && ev.target.closest('.rs-name')) return openPlayerModal(id);
+      chatWithPlayer(id);
     };
   });
+}
+/* 点圆桌头像 → 直接进入与该玩家的私聊会话 */
+function chatWithPlayer(id) {
+  const view = state.view;
+  const p = (view?.players || []).find(x => x.id === id);
+  if (!p) return;
+  if (view.phase === 'waiting') return toast('开局后即可私聊');
+  setPage('chat');
+  selectChatSession('p:' + p.id);
 }
 function openPlayerModal(id) {
   const view = state.view, p = (view.players || []).find(x => x.id === id);
@@ -838,11 +865,22 @@ $('autoSeats').onchange=()=>{
  human.value=Math.min(old,+$('autoSeats').value)
 };
 $('autoSeats').onchange();
-$('autoOptions').ontoggle=()=>{
- const open=$('autoOptions').open;
- $('inRoom').hidden=$('roomLabel').hidden=open;
- $('joinBtn').textContent=open?'创建并入座':'进入房间'
-};
+// 模式切换：加入朋友房间 / 开一局（AI 说书人）
+state.joinMode = 'join';
+function setJoinMode(mode) {
+  state.joinMode = mode === 'create' ? 'create' : 'join';
+  const creating = state.joinMode === 'create';
+  $('modeJoin').classList.toggle('active', !creating);
+  $('modeCreate').classList.toggle('active', creating);
+  $('modeJoin').setAttribute('aria-selected', String(!creating));
+  $('modeCreate').setAttribute('aria-selected', String(creating));
+  $('paneJoin').classList.toggle('hidden', creating);
+  $('paneCreate').classList.toggle('hidden', !creating);
+  $('joinBtn').textContent = creating ? '创建房间并入座' : '进入房间';
+}
+$('modeJoin').onclick = () => setJoinMode('join');
+$('modeCreate').onclick = () => setJoinMode('create');
+setJoinMode('join');
 function clockStatus(){
  const h=state.view?.auto,bar=$('autoStatus');
  bar.hidden=!h;
@@ -853,12 +891,16 @@ function clockStatus(){
 setInterval(clockStatus,500);
 $('joinBtn').onclick = async () => {
   const room = $('inRoom').value.trim(), name = $('inName').value.trim(), pin = $('inPin').value.trim();
-  if ($('autoOptions').open) {
+  if (state.joinMode === 'create') {
+    // 玩家自助开房：说书人全部交给 AI 主持，创建后立即入座
+    if (!name) return toast('请输入你的名字');
+    if (!/^\d{4,8}$/.test(pin)) return toast('请输入 4-8 位数字座位密码');
     const btn=$('joinBtn');btn.disabled=true;
     try{
-      const r=await api('/api/auto','POST',{name,pin,seats:+$('autoSeats').value,humans:+$('autoHumans').value,fast:$('autoSpeed').value==='fast'});
-      $('autoOptions').open=false;$('inRoom').value=r.gameId;
+      const r=await api('/api/player/rooms','POST',{name,pin,seats:+$('autoSeats').value,humans:+$('autoHumans').value,fast:$('autoSpeed').value==='fast'});
+      $('inRoom').value=r.gameId;
       await enterRoom(r.gameId,name,r.token,pin);$('inPin').value='';
+      toast('房间已创建 · AI 说书人已接管');
     }catch(e){toast(e.message)}finally{btn.disabled=false}
     return;
   }
