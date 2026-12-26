@@ -266,11 +266,18 @@ function renderWaiting() {
     };
   }
   const cap = view.auto?.humans || ws.capacity || view.script.maxPlayers || '?';
+  const autoWait = view.auto && view.phase==='waiting';
+  const humansNow = view.auto?.humansNow ?? (view.players||[]).filter(p=>!p.isBot).length;
+  const leftSec = autoWait && view.auto.until ? Math.max(0, Math.ceil((view.auto.until - Date.now())/1000)) : 0;
   $('waitRoomTitle').textContent = view.auto ? view.roomName : `${view.script.name} · ${view.roomName && view.roomName !== view.script.name ? view.roomName : '准备中'}`;
   $('waitRoomSub').textContent = `房间号 ${view.id} · 等待开始`;
-  $('waitJoined').textContent = `${view.players.length}/${cap} 已加入`;
-  $('waitingTitle').textContent = ready ? (ready.length===cap?'全员就绪，正在配板…':'纯 AI 主持 · 已准备 '+ready.length+'/'+cap) : view.auto ? `真人到齐自动开始 · 补位 ${view.auto.seats-cap} 人` : `等待说书人开始（${view.players.length}/${cap}）`;
-  $('waitingSub').textContent = ready ? ('满座且全员准备后自动开局 · 你是 '+view.me.seat+' 号。'+view.players.filter(p=>!ready.includes(p.id)).map(p=>p.seat+'号未准备').join('、')) : `你已入座 ${view.me.seat} 号位 · 本板 ${view.script.name}（${ws.minPlayers || view.script.minPlayers}-${ws.maxPlayers || view.script.maxPlayers} 人）`;
+  $('waitJoined').textContent = autoWait ? `${humansNow}/${view.auto.humans} 名真人 · 补位 ${view.auto.seats-humansNow} 人` : `${view.players.length}/${cap} 已加入`;
+  $('waitingTitle').textContent = ready ? (ready.length===cap?'全员就绪，正在配板…':'纯 AI 主持 · 已准备 '+ready.length+'/'+cap)
+    : autoWait ? `等待真人到齐（${humansNow}/${view.auto.humans}）· 补位 ${view.auto.seats-humansNow} 人`+(leftSec?` · ${leftSec} 秒后 AI 补位开局`:'')
+    : view.auto ? `真人到齐自动开始 · 补位 ${view.auto.seats-cap} 人` : `等待说书人开始（${view.players.length}/${cap}）`;
+  $('waitingSub').textContent = ready ? ('满座且全员准备后自动开局 · 你是 '+view.me.seat+' 号。'+view.players.filter(p=>!ready.includes(p.id)).map(p=>p.seat+'号未准备').join('、'))
+    : autoWait ? `把房间号 ${view.id} 发给朋友即可入座 · 你已入座 ${view.me.seat} 号位 · 说书人由 AI 托管`
+    : `你已入座 ${view.me.seat} 号位 · 本板 ${view.script.name}（${ws.minPlayers || view.script.minPlayers}-${ws.maxPlayers || view.script.maxPlayers} 人）`;
   const box = $('waitRoundTable');
   const rSig = JSON.stringify(['w', view.id, view.players.map(p => [p.id, p.name, p.seat])]);
   if (box.dataset.sig !== rSig) {

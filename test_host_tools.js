@@ -210,6 +210,43 @@ t('AI 主持房间：真人与机器人混坐，视图带 auto 标记', () => {
   E.closeRoom(g);
 });
 
+// ---------------------------------------------------------------- 真人等待兜底
+t('真人数不足时先等待，不擅自开局', () => {
+  const Director = require('./autohost');
+  const r = Director.create({ seats: 6, humans: 3, fast: true, name: '房主', pin: '1234' });
+  const g = E.getGame(r.gameId);
+  Director.step(g, Date.now());
+  assert.strictEqual(g.phase, 'waiting', '真人不满时应继续等待');
+  assert.strictEqual(g.players.length, 1, '等待期间不补机器人');
+  assert(g.director.waitDeadline, '应记录等待截止时间，供玩家端显示倒计时');
+  const info = Director.info(g);
+  assert(/等待真人 1\/3/.test(info.status), '状态应说明当前真人数：' + info.status);
+  assert.strictEqual(info.humansNow, 1);
+  E.closeRoom(g);
+});
+
+t('真人等待超时后 AI 补位开局，房间不会永久挂起', () => {
+  const Director = require('./autohost');
+  process.env.AUTO_HUMAN_WAIT_MS = '1000';
+  try {
+    const r = Director.create({ seats: 6, humans: 3, fast: true, name: '房主', pin: '1234' });
+    const g = E.getGame(r.gameId);
+    const t0 = Date.now();
+    Director.step(g, t0);
+    assert.strictEqual(g.phase, 'waiting');
+    Director.step(g, t0 + 500);
+    assert.strictEqual(g.phase, 'waiting', '还没到截止时间不应开局');
+    Director.step(g, t0 + 20000);
+    assert.strictEqual(g.phase !== 'waiting', true, '超时后应自动开局，实际 phase=' + g.phase);
+    assert.strictEqual(g.players.length, 6, '应补足到 6 人：' + g.players.length);
+    assert.strictEqual(g.players.filter(p => !p.isBot).length, 1, '真人仍只有房主 1 人');
+    assert(g.players.filter(p => p.isBot).length, '其余应由 AI 机器人补位');
+    E.closeRoom(g);
+  } finally {
+    delete process.env.AUTO_HUMAN_WAIT_MS;
+  }
+});
+
 // ---------------------------------------------------------------- HTTP 层
 // 起一台临时服务，验证新接口的真实 HTTP 行为（权限、参数校验、限流）
 (async () => {

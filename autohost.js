@@ -1,6 +1,8 @@
 'use strict';
 const E = require('./engine');
 const pick = list => list[Math.floor(Math.random()*list.length)];
+// 玩家自建房：真人未到齐时的最长等待时间，超时后由 AI 补位直接开局，避免房间永久挂起
+const humanWaitMs = () => Math.max(1000, Number(process.env.AUTO_HUMAN_WAIT_MS) || 90 * 1000);
 function create({seats, humans, fast, name, pin}) {
   if (!Number.isInteger(seats)||seats<5||seats>15||!Number.isInteger(humans)||humans<1||humans>seats) throw Error('请检查总席位和真人数');
   if (!String(name||'').trim()||!/^\d{4,8}$/.test(pin)) throw Error('请填写昵称和 4–8 位数字密码');
@@ -32,6 +34,16 @@ function step(g,now=Date.now()){
   if(g.winner)return;
   if(g.phase==='waiting'){
     const ready=()=>!h.readyMode||(g.players.length===h.seats&&g.players.every(p=>p.isBot||p.ready));
+    const humans=g.players.filter(p=>!p.isBot).length;
+    if(!h.readyMode&&humans<h.humans){
+      // 真人不满：给出邀请倒计时，超时后 AI 补位开局，房间不会无限期等待
+      if(!h.waitDeadline) h.waitDeadline=now+humanWaitMs();
+      const left=Math.max(0,h.waitDeadline-now);
+      h.label='等待真人 '+humans+'/'+h.humans+(left>0?('（'+Math.ceil(left/1000)+' 秒后 AI 补位开局）'):'（AI 正在补位开局）');
+      if(now<h.waitDeadline){E.persist();return;}
+      h.waitDeadline=0;
+      h.humans=humans; // 超时后不再要求补足真人
+    }
     if(!ready()||(!h.readyMode&&g.players.filter(p=>!p.isBot).length<h.humans))return;
     while(g.players.length<h.seats)E.addBot(g);
     const dealer=require('./dealer');
@@ -132,8 +144,15 @@ function info(g){
   if(!g.director)return null;
   const {humans,seats,fast,label,until}=g.director;
   const d=g.dayState;
-  const status=g.winner?'已结算':g.phase==='waiting'?(require('./dealer').pending.has(g)?'说书人正在配板':'等待真人 '+g.players.length+'/'+humans):
+  const humansNow=g.players.filter(p=>!p.isBot).length;
+  const waiting=g.phase==='waiting';
+  const status=g.winner?'已结算':waiting?(require('./dealer').pending.has(g)?'说书人正在配板':'等待真人 '+humansNow+'/'+humans):
     g.phase==='night'?'夜间行动中':d.mode==='speech'?'轮流发言':d.mode==='free'?'自由讨论':label;
-  return {readyMode:!!g.director.readyMode,humans,seats,fast,status,until:g.phase!=='day'?0:d.mode==='speech'?d.speechEndsAt:d.mode==='free'?d.freeEndsAt:until};
+  return {
+    readyMode:!!g.director.readyMode,humans,seats,fast,status,
+    humansNow,
+    roomId:g.id,
+    until: waiting?(g.director.waitDeadline||0):g.phase!=='day'?0:d.mode==='speech'?d.speechEndsAt:d.mode==='free'?d.freeEndsAt:until
+  };
 }
 module.exports={create,step,info};
